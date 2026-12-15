@@ -1,0 +1,49 @@
+"""High-level mask / unmask of a whole file, with leak check."""
+
+from __future__ import annotations
+
+import time
+
+from . import tokens as tk
+from .detect import Detector, Settings
+from .formats import handler_for
+from .masker import MaskTransformer, UnmaskTransformer, leak_scan
+from .vault import Vault
+
+
+def mask_file(data: bytes, filename: str, vault: Vault, settings: Settings, deny=None, allow=None) -> tuple[bytes, dict]:
+    t0 = time.time()
+    h = handler_for(filename)
+    tr = MaskTransformer(vault, Detector(settings, deny=deny, allow=allow))
+    res = h.process(data, tr, settings)
+    vault.save()
+    # Leak check on the finished file, every text location (not just what we edited).
+    blob = h.all_text(res.data) if hasattr(h, "all_text") else h.extract_text(res.data)
+    leaks = leak_scan(vault, blob)
+    report = {
+        "mode": "mask",
+        "format": h.label,
+        "seconds": round(time.time() - t0, 2),
+        "warnings": res.warnings,
+        "leak_check": {"passed": not leaks, "values_found": leaks},
+        **tr.stats.as_dict(),
+    }
+    return res.data, report
+
+
+def unmask_file(data: bytes, filename: str, vault: Vault, settings: Settings) -> tuple[bytes, dict]:
+    t0 = time.time()
+    h = handler_for(filename)
+    tr = UnmaskTransformer(vault)
+    res = h.process(data, tr, settings)
+    blob = h.all_text(res.data) if hasattr(h, "all_text") else h.extract_text(res.data)
+    leftover = sorted({m.group(0) for m in tk.TOKEN_RE.finditer(blob)})
+    report = {
+        "mode": "unmask",
+        "format": h.label,
+        "seconds": round(time.time() - t0, 2),
+        "warnings": res.warnings,
+        "leftover_tokens": leftover[:100],
+        **tr.stats.as_dict(),
+    }
+    return res.data, report

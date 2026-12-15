@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="app-token" content="__APP_TOKEN__">
+<meta name="version-id" content="__VID__">
+<title>Preview · PII Masker</title>
+<link rel="stylesheet" href="/static/styles.css?v=__VERSION__">
+<link rel="stylesheet" href="/static/preview.css?v=__VERSION__">
+</head>
+<body class="pv">
+<header class="topbar">
+  <a class="brand back" href="/" title="Back to projects">← PII Masker</a>
+  <div class="pv-title"><span id="pvName" class="fname"></span> <span id="pvKind" class="kind"></span>
+    <div class="pv-ver-wrap"><button id="pvVer" class="pv-ver" aria-haspopup="true" aria-expanded="false" title="Versions of this file"></button>
+      <div id="pvVerList" class="pv-ver-pop" role="menu" hidden></div></div></div>
+  <div class="local-badge">🔒 Preview runs locally</div>
+</header>
+
+<div class="pv-bar">
+  <div class="seg" id="pvMode"></div>
+  <div class="pv-stats" id="pvStats"></div>
+  <span class="spacer"></span>
+  <a class="btn small" id="pvDownload">Download this file</a>
+</div>
+
+<div class="pv-layout">
+  <main class="pv-main">
+    <div class="tabs" id="pvTabs"></div>
+    <div id="pvBody" class="pv-body"><div class="pv-loading"><div class="spinner"></div> Rendering the full file…</div></div>
+    <button class="pv-fab" id="pvFull" title="Full view (F)" aria-label="Full view">⤢</button>
+  </main>
+  <aside class="pv-side">
+    <h2>Masked values in this file</h2>
+    <div class="legend" id="pvLegend"></div>
+    <input type="search" id="pvFilter" placeholder="Find a value or placeholder…">
+    <p class="muted small-note">Click a row to highlight it in the file. Tick values, or a whole type, to keep them unmasked.</p>
+    <div id="pvWhere" class="pv-where" hidden></div>
+    <div id="pvList" class="pv-list"></div>
+    <div id="pvKeep" class="pv-keep" hidden></div>
+  </aside>
+</div>
+<div id="toasts" class="toasts"></div>
+<script src="/static/preview.js?v=__VERSION__"></script>
+</body>
+</html>

@@ -1,0 +1,51 @@
+.act-title { font-weight: 600; }
+.act-main { max-width: 1280px; margin: 0 auto; padding: 20px; }
+.act-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.act-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 14px 16px; box-shadow: var(--shadow); }
+.act-card .n { font-size: 24px; font-weight: 700; }
+.act-card .l { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.act-card.ok .n { color: var(--ok); } .act-card.bad .n { color: var(--bad); } .act-card.pii .n { color: var(--pii); }
+.act-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.act-bar input[type=search] { flex: 0 1 320px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+.act-bar .spacer { flex: 1; }
+.seg { display: inline-flex; background: var(--soft); border-radius: 8px; padding: 2px; }
+.seg button { border: 0; background: none; padding: 6px 12px; border-radius: 6px; cursor: pointer; color: var(--muted); }
+.seg button.on { background: #fff; color: var(--ink); box-shadow: var(--shadow); }
+.small { font-size: 12px; }
+.act-table-wrap { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); overflow: auto; box-shadow: var(--shadow); }
+.act-table { width: 100%; border-collapse: collapse; }
+.act-table th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); padding: 10px 12px; border-bottom: 1px solid var(--line); background: #fafbfc; position: sticky; top: 0; }
+.act-table td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.act-table tr:last-child td { border-bottom: 0; }
+.act-table .time { white-space: nowrap; color: var(--muted); }
+.act-table .file { max-width: 340px; word-break: break-all; }
+.act-table .file .dir { color: var(--muted); font-size: 12px; }
+.badge { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.b-mask { color: var(--accent); background: var(--accent-bg); }
+.b-unmask { color: var(--pii); background: var(--pii-bg); }
+.b-check, .b-hook { color: var(--muted); background: var(--soft); }
+.b-ok { color: var(--ok); background: var(--ok-bg); } .b-bad { color: var(--bad); background: var(--bad-bg); } .b-warn { color: var(--warn); background: var(--warn-bg); }
+.tool { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
+.vlinks a { display: block; color: var(--accent); text-decoration: none; font-size: 13px; margin-bottom: 3px; word-break: break-all; }
+.vlinks a:hover { text-decoration: underline; }
+.vlinks .k { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; margin-right: 4px; }
+.empty-note { padding: 40px; text-align: center; }
+@media (max-width: 900px) { .act-cards { grid-template-columns: repeat(2, 1fr); } }
+.act-table { min-width: 1040px; }
+.act-table .file { min-width: 240px; }
+.act-table .file .dir { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.vlinks { min-width: 220px; }
+
+/* Claude plugin on/off switch */
+.plugin-switch { display: inline-flex; align-items: center; gap: 8px; margin-right: 12px; font-size: 13px; cursor: pointer; user-select: none; }
+.plugin-switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.plugin-switch .track { position: relative; width: 36px; height: 20px; border-radius: 10px; background: #c9ced6; transition: background .15s; flex: none; }
+.plugin-switch .track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .15s; }
+.plugin-switch input:checked + .track { background: #1f8a4c; }
+.plugin-switch input:checked + .track::after { transform: translateX(16px); }
+.plugin-switch input:focus-visible + .track { outline: 2px solid #4c8bf5; outline-offset: 2px; }
+.plugin-switch input:disabled + .track { opacity: .5; }
+.plugin-off-note { margin: 0 0 14px; padding: 10px 14px; border-radius: 8px; background: #fff4e0; color: #7a4b00; border: 1px solid #f2d3a0; font-size: 13px; }
+
+.act .top-right { align-items: center; }

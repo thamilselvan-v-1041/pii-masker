@@ -1,0 +1,104 @@
+# PII Masker
+
+Mask customer PII before giving files to Claude or ChatGPT, then restore the real values in the AI's result, all on your own computer.
+
+**Motto: real PII never leaves this computer.** The AI only sees random placeholders such as `PER_7K3QX9MZ4`. These are never fake names or phone numbers, so they can't belong to a real person.
+
+## Quick start
+
+Everything runs on your own computer: masking, the vault of real values, and unmasking. Claude only ever receives the masked copy.
+
+You need Python 3.10 or newer. The first install downloads Python packages and the name-detection model (about 500 MB); none of your files are uploaded.
+
+1. Get the app and start it:
+   ```bash
+   git clone https://github.com/thamilselvan-v-1041/pii-masker.git && cd pii-masker
+   ```
+   Then follow **Run** below.
+2. Add the Claude Code plugin (in Claude Code):
+   ```
+   /plugin marketplace add thamilselvan-v-1041/pii-masker
+   /plugin install pii-masker@pii-masker
+   ```
+3. Ask Claude about a customer file as usual. The plugin masks it before Claude reads it and unmasks Claude's result on your computer. Details: [claude-plugin/README.md](claude-plugin/README.md).
+
+Scanned PDFs: on macOS, text is read with Apple Vision (about 99% accurate). On Windows and Linux, RapidOCR is used, which is less accurate on scans.
+
+## Run
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && .venv/bin/python -m spacy download en_core_web_lg
+```
+
+```bash
+.venv/bin/python -m pii_masker
+```
+
+The app opens at http://127.0.0.1:8765. Options: `--port`, `--data <folder>` (default `./data`), `--no-browser`, `--keystore file` (default: macOS Keychain).
+
+Memory: about 850 MB including the name-detection model, so it fits comfortably in 8 GB. For a lighter setup, use `PII_MASKER_NER_MODEL=en_core_web_sm` (about 150 MB, but name detection is somewhat weaker).
+
+## Workflow
+
+1. Create a project and drop files on **Mask files** (docx, xlsx, pptx, pdf, csv, tsv, json, txt, md, html, xml, eml, or a **ZIP** of them). A progress panel shows each file; files that could not be masked are listed with the reason (damaged, unsupported, password-protected).
+2. Click **Preview** to see the full file (sheets, pages, slides) with every masked place highlighted and colour-coded by type, showing the real value and its placeholder. Switch between *Masked*, *Masked + real values* and *Original file*. The leak check must pass. Download the masked file. It has the same format, and its file name is masked too.
+3. In Claude or ChatGPT, attach the masked file and paste the **Copy AI instructions** text, which tells the AI to keep the placeholders exactly as they are.
+4. Drop the AI's result on **Unmask AI result**. It is attached to the matching file automatically (or becomes a new file).
+5. Download the unmasked result. The report shows how many placeholders were restored, auto-repaired or unknown.
+
+The same value always gets the same placeholder within a project, so results that combine several files still unmask correctly. Placeholders are found by scanning the result, not by position, so the AI can rewrite, reorder or change the format freely.
+
+## Project features
+
+- Projects with rename and description, plus soft delete, restore and permanent delete (which also destroys the vault key).
+- Version history for each file: original → masked → AI result → unmasked, with re-mask after dictionary changes.
+- Files and versions go to a trash with restore. Permanent delete overwrites the file on disk.
+- The **Share** button builds a ZIP of masked files only. Originals, unmasked results and the vault can never be included.
+- An always-mask / never-mask dictionary, a vault viewer, activity history, and an "Open project folder" action.
+- Originals and unmasked files are encrypted at rest. The vault is encrypted with a per-project key kept in the OS keychain.
+
+## Accuracy (measured)
+
+- Synthetic Indian business corpus (Faker en_IN, about 8.7k PII values in 1,500 documents): **recall 99.98%**, precision about 96%.
+- Unmasking: 100% on all 7 test formats. Changed case, spacing and single-character typos in placeholders are repaired using a checksum.
+- Run `python -m eval.evaluate --docs 1500` and `pytest`.
+
+## Sample data
+
+`python -m tools.make_samples` writes `samples/Business_Samples.zip` (client sheet, 2 resume PDFs, company profile with liabilities; all fictitious) plus the list of planted PII values. Current result on it: 229/229 planted values hidden; banks, courts, universities, job titles, skills and amounts kept for analysis.
+
+## Claude integration API (`/api/v1`)
+
+Lets a Claude plugin, hook or script mask files *before* Claude reads them and unmask Claude's results *without* Claude ever seeing real values.
+
+- **Auth:** `Authorization: Bearer <key>` (or `X-API-Key`). The key is created on first start in `data/api_key` (mode 600). The server only listens on 127.0.0.1.
+- **Folders:** `workspace/masked/` is the only folder Claude should read. `workspace/results/` holds unmasked results; Claude must never read it. Change the location with `PII_MASKER_WORKSPACE`.
+
+| Endpoint | Body | Returns (never real values) |
+|---|---|---|
+| `GET /api/v1/health` | | status, detector state, supported types, workspace folders |
+| `POST /api/v1/check` | `{"path"}` | `action`: `mask` (sensitive, unmasked), `allow` (masked copy or not sensitive), `deny` (results or app data) |
+| `POST /api/v1/mask` | `{"path", "project"?, "text_view"?}` | masked copy in the same format plus a masked `.md` text view (Office/PDF), with counts by type and the leak check. ZIPs give one item per file. The same file is served from cache. |
+| `POST /api/v1/unmask` | `{"path", "project"?, "document_id"?, "output_dir"?}` | writes the real file to `results/`; returns its path (withheld when the restored name contains PII) and restored/unknown counts |
+
+It fails closed. Unsupported or damaged files, a failed leak check, paths inside the app data, and unmasking into the masked workspace all return errors and write nothing Claude can read. Original file names are never echoed back; items are labelled by their masked names. Files the API masks are stored in the app under the project "Claude workspace" (or the `project` you pass), with full version history.
+
+```bash
+KEY=$(cat data/api_key)
+curl -s -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"path":"/Users/me/Reports/Client_Report.xlsx"}' http://127.0.0.1:8765/api/v1/mask
+```
+
+## Claude Code plugin and activity log
+
+`claude-plugin/` holds a Claude Code plugin that calls this API automatically: files are masked before Claude reads them, and results are unmasked on this computer. Install and limits: [claude-plugin/README.md](claude-plugin/README.md).
+
+Every API request (mask, unmask, blocked read) is logged with the tool that made it, the file, counts by type and links to the original, masked, AI result and unmasked versions. Open **Claude activity** in the app's top bar (`/activity`).
+
+## Known limits of the first cut
+
+- Numbers are from synthetic data. Measure on your real files before trusting the 99% figure.
+- English text plus Indian ID formats only. Indic scripts are not detected yet.
+- Scanned PDFs are read with local OCR (Apple Vision on macOS, about 99% character accuracy on 150–300 DPI scans; RapidOCR elsewhere, less accurate). The masked copy holds only the recognised text: page images are left out, because a picture of a name cannot be masked reliably. A blank or unreadable scan is refused. Images in other files are still removed.
+- Formatting inside a cell or run may be simplified where a placeholder replaced text that spanned several runs.
+- A placeholder the AI completely invents or rewrites beyond one character can't be restored. It is listed as "unknown".

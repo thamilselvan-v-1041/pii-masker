@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "pii-masker": {
+      "command": "python3",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/pii_mcp.py"]
+    }
+  }
+}

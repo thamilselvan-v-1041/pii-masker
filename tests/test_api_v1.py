@@ -1,0 +1,319 @@
+import io
+import json
+import os
+import re
+import zipfile
+from pathlib import Path
+
+import pytest
+
+os.environ["PII_MASKER_KEYSTORE"] = "file"
+
+from fastapi.testclient import TestClient  # noqa: E402
+from fixtures import ALL, MUST_HIDE  # noqa: E402
+
+from pii_masker.app import create_app  # noqa: E402
+
+TOKEN = re.compile(r"\b(?:PER|ORG|EML|PHN|ADR|IDN|ACC|CRD|UPI|URL|IPA|DOB|LOC|CUS|DOC)_[0-9A-Z]{9}\b")
+
+
+@pytest.fixture()
+def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("PII_MASKER_WORKSPACE", str(tmp_path / "ws"))
+    app = create_app(tmp_path / "data", port=8765)
+    c = TestClient(app)
+    c.headers.update({"Authorization": f"Bearer {app.state.api_key}"})
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    return c, app, tmp_path, inbox
+
+
+def no_pii(blob: str) -> list[str]:
+    low = blob.lower()
+    return [v for v in MUST_HIDE if v.lower() in low]
+
+
+def test_auth_is_separate_from_ui_token(env, tmp_path):
+    c, app, _, _ = env
+    bare = TestClient(app)
+    assert bare.get("/api/v1/health").status_code == 401
+    assert bare.get("/api/v1/health", headers={"Authorization": "Bearer nope"}).status_code == 401
+    assert bare.get("/api/v1/health", headers={"X-PII-Token": app.state.token}).status_code == 401
+    assert bare.get("/api/v1/health", headers={"X-API-Key": app.state.api_key}).status_code == 200
+    assert bare.get("/api/projects", headers={"Authorization": f"Bearer {app.state.api_key}"}).status_code == 401
+    assert bare.get("/api/v1/health", headers={"X-API-Key": app.state.api_key, "Host": "evil.com"}).status_code == 403
+    key_file = tmp_path / "data" / "api_key"
+    assert key_file.read_text() == app.state.api_key and oct(key_file.stat().st_mode)[-3:] == "600"
+
+
+def test_mask_never_returns_or_exposes_pii(env):
+    c, app, _, inbox = env
+    src = inbox / "Ravi_Kumar_accounts.xlsx"
+    src.write_bytes(ALL["sample.xlsx"]())
+    r = c.post("/api/v1/mask", json={"path": str(src)})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    raw = json.dumps(body)
+    assert not no_pii(raw) and "Ravi" not in raw  # not even the original file name
+    assert body["status"] == "masked" and body["report"]["leak_check_passed"] and body["report"]["values_masked"] > 5
+    masked, text = Path(body["masked_path"]), Path(body["text_path"])
+    ws = Path(app.state.workspace["masked"])
+    assert masked.is_relative_to(ws) and text.is_relative_to(ws) and masked.suffix == ".xlsx"
+    from pii_masker.formats import handler_for
+
+    assert not no_pii(handler_for("x.xlsx").all_text(masked.read_bytes()))
+    assert not no_pii(text.read_text()) and TOKEN.search(text.read_text())
+    # same file again: served from cache, same document
+    again = c.post("/api/v1/mask", json={"path": str(src)}).json()
+    assert again["cached"] is True if "cached" in again else again["items"][0]["cached"]
+    assert again["document_id"] == body["document_id"]
+    # masking a masked copy is a no-op
+    assert c.post("/api/v1/mask", json={"path": str(masked)}).json()["status"] == "already_masked"
+
+
+def test_unmask_writes_real_file_but_returns_no_pii(env):
+    c, app, tmp, inbox = env
+    src = inbox / "letter.docx"
+    src.write_bytes(ALL["sample.docx"]())
+    m = c.post("/api/v1/mask", json={"path": str(src)}).json()
+    toks = sorted(set(TOKEN.findall(Path(m["text_path"]).read_text())))
+    per = [t for t in toks if t.startswith("PER_")]
+    # "Claude" writes a new report that uses the placeholders
+    from docx import Document
+
+    d = Document()
+    d.add_paragraph(f"Key contacts: {', '.join(per)}. One placeholder was lower-cased: {per[0].lower()}.")
+    out = tmp / "claude_out" / f"summary_{per[0]}.docx"
+    out.parent.mkdir()
+    d.save(out)
+    r = c.post("/api/v1/unmask", json={"path": str(out)})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    raw = json.dumps(body)
+    assert not no_pii(raw)
+    assert body["restored"] == body["placeholders_found"] >= 2 and body["unknown_placeholders"] == []
+    assert body["file_name_withheld"] is True and body["unmasked_path"] is None  # name held a placeholder
+    files = list(Path(body["results_dir"]).glob("*.docx"))
+    assert len(files) == 1 and not Path(body["results_dir"]).is_relative_to(Path(app.state.workspace["masked"]))
+    from pii_masker.formats import handler_for
+
+    real = handler_for("x.docx").extract_text(files[0].read_bytes())
+    assert "Ravi Kumar" in real and not TOKEN.search(real)
+    # a name without placeholders is safe to return
+    plain = tmp / "claude_out" / "plain_summary.docx"
+    d.save(plain)
+    b2 = c.post("/api/v1/unmask", json={"path": str(plain)}).json()
+    assert b2["unmasked_path"] and Path(b2["unmasked_path"]).exists()
+
+
+def test_check_routes_hooks(env):
+    c, app, tmp, inbox = env
+    ws_m, ws_r = Path(app.state.workspace["masked"]), Path(app.state.workspace["results"])
+    act = lambda p: c.post("/api/v1/check", json={"path": str(p)}).json()["action"]  # noqa: E731
+    assert act(inbox / "a.xlsx") == "mask"
+    assert act(inbox / "notes.zip") == "mask"
+    assert act(ws_m / "x" / "a_masked.xlsx") == "allow"
+    assert act(ws_r / "x" / "a.xlsx") == "deny"
+    assert act(tmp / "data" / "api_key") == "deny"
+    assert act(inbox / "script.py") == "allow"
+
+
+def test_errors_fail_closed(env):
+    c, app, tmp, inbox = env
+    assert c.post("/api/v1/mask", json={"path": "relative.xlsx"}).status_code == 400
+    assert c.post("/api/v1/mask", json={"path": str(inbox / "missing.xlsx")}).status_code == 404
+    (inbox / "tool.exe").write_bytes(b"MZ")
+    assert c.post("/api/v1/mask", json={"path": str(inbox / "tool.exe")}).status_code == 415
+    assert c.post("/api/v1/mask", json={"path": str(tmp / "data" / "api_key")}).status_code == 403
+    res = Path(app.state.workspace["results"]) / "p" / "real.txt"
+    res.parent.mkdir(parents=True)
+    res.write_text("Ravi Kumar 9876543210")
+    assert c.post("/api/v1/mask", json={"path": str(res)}).status_code == 403
+    (inbox / "broken.docx").write_bytes(b"not a docx")
+    r = c.post("/api/v1/mask", json={"path": str(inbox / "broken.docx")})
+    assert r.status_code == 422 and not any(Path(app.state.workspace["masked"]).rglob("*.docx"))
+    (inbox / "r.txt").write_text("PER_X result")
+    bad = c.post("/api/v1/unmask", json={"path": str(inbox / "r.txt"), "output_dir": app.state.workspace["masked"]})
+    assert bad.status_code == 400
+
+
+def test_zip_items_and_failures_without_names_leaking(env):
+    c, app, _, inbox = env
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr("Resume_Ravi_Kumar.txt", "Ravi Kumar, mobile 9876543210, ravi.k@gmail.com")
+        z.writestr("data.xlsx", ALL["sample.xlsx"]())
+        z.writestr("setup.exe", b"MZ")
+    (inbox / "batch.zip").write_bytes(b.getvalue())
+    body = c.post("/api/v1/mask", json={"path": str(inbox / "batch.zip")}).json()
+    assert body["status"] == "partial"
+    st = [i["status"] for i in body["items"]]
+    assert st.count("masked") == 2 and st.count("failed") == 1
+    assert not no_pii(json.dumps(body)) and "Ravi" not in json.dumps(body)
+
+
+def test_activity_log_records_tool_file_and_versions(env):
+    c, app, tmp, inbox = env
+    src = inbox / "accounts.xlsx"
+    src.write_bytes(ALL["sample.xlsx"]())
+    hdr = {"X-Client": "claude-code", "X-Tool": "Read", "X-Session": "s-1"}
+    m = c.post("/api/v1/mask", json={"path": str(src)}, headers=hdr).json()
+    out = tmp / "out.xlsx"
+    out.write_bytes(Path(m["masked_path"]).read_bytes())
+    c.post("/api/v1/unmask", json={"path": str(out)}, headers={**hdr, "X-Tool": "mcp:unmask_file"})
+    c.post("/api/v1/check", json={"path": str(Path(app.state.workspace["results"]) / "x.xlsx")}, headers={**hdr, "X-Tool": "Bash"})
+    c.post("/api/v1/events", json={"action": "blocked", "path": "/x/y.csv", "reason": "cat of unmasked file"}, headers=hdr)
+    ui = TestClient(app)
+    assert ui.get("/api/activity").status_code == 401  # API key does not open the UI API
+    log = ui.get("/api/activity", headers={"X-PII-Token": app.state.token}).json()
+    rows = {(r["action"], r["tool"]): r for r in log["items"]}
+    mk = rows[("mask", "Read")]
+    assert mk["path"] == str(src) and mk["status"] == "masked" and mk["session"] == "s-1"
+    assert mk["source"]["kind"] == "original" and mk["result"]["kind"] == "masked" and mk["detail"]["values_masked"] > 5
+    um = rows[("unmask", "mcp:unmask_file")]
+    assert um["source"]["kind"] == "ai_result" and um["result"]["kind"] == "unmasked" and um["detail"]["restored"] > 0
+    assert rows[("check", "Bash")]["status"] == "blocked" and rows[("hook", "Read")]["detail"]["reason"]
+    assert log["counts"]["blocked"] == 2
+    assert "Claude activity" in ui.get("/activity").text
+
+
+def test_policy_and_unmask_location(env, monkeypatch):
+    c, app, tmp, inbox = env
+    pol = c.get("/api/v1/health").json()["policy"]
+    assert ".xlsx" in pol["always_mask"] and ".md" in pol["mask_in_protected"]
+    (inbox / "r.txt").write_text("PER_X result")
+    bad = c.post("/api/v1/unmask", json={"path": str(inbox / "r.txt"), "output_dir": str(tmp / "elsewhere")})
+    assert bad.status_code == 400  # real values may only be written to the results folder
+    assert (Path(app.state.workspace["results"]) / ".ignore").read_text().strip().endswith("*")
+
+
+def test_text_files_masked_only_in_protected_folders(tmp_path, monkeypatch):
+    prot = tmp_path / "Clients"
+    prot.mkdir()
+    monkeypatch.setenv("PII_MASKER_PROTECTED_DIRS", str(prot))
+    monkeypatch.setenv("PII_MASKER_WORKSPACE", str(tmp_path / "ws"))
+    app = create_app(tmp_path / "data", port=8765)
+    c = TestClient(app, headers={"X-API-Key": app.state.api_key})
+    act = lambda p: c.post("/api/v1/check", json={"path": str(p)}).json()["action"]  # noqa: E731
+    assert act(prot / "notes.md") == "mask" and act(tmp_path / "code" / "README.md") == "allow"
+    assert act(tmp_path / "code" / "data.csv") == "mask"
+
+
+def test_plugin_policy_matches_server(env, monkeypatch):
+    import importlib
+    import sys as _sys
+
+    c, app, tmp, inbox = env
+    conn = tmp / "connection.json"
+    conn.write_text(json.dumps({"policy": app.state.policy}))
+    monkeypatch.setenv("PII_MASKER_CONNECTION", str(conn))
+    _sys.path.insert(0, str(Path(__file__).parents[1] / "claude-plugin" / "plugins" / "pii-masker" / "scripts"))
+    pc = importlib.reload(importlib.import_module("pii_common"))
+    ws_m, ws_r = Path(app.state.workspace["masked"]), Path(app.state.workspace["results"])
+    paths = [inbox / "a.xlsx", inbox / "a.md", inbox / "b.zip", ws_m / "x" / "a.xlsx.md", ws_r / "p" / "a.xlsx",
+             tmp / "data" / "vault.db", Path.home() / "Downloads" / "notes.txt", Path.home() / "Downloads" / "x.py"]
+    for p in paths:
+        assert pc.classify(p)[0] == c.post("/api/v1/check", json={"path": str(p)}).json()["action"], p
+    assert pc.classify(conn)[0] == "deny"
+
+
+def test_refresh_retires_product_names_but_old_results_still_unmask(env):
+    c, app, tmp, inbox = env
+    store = app.state.store if hasattr(app.state, "store") else None
+    from pii_masker.formats import handler_for
+
+    src = inbox / "notes.txt"
+    src.write_text("Ravi Kumar Subramanian presented Zoho Cliq to the team.\n")
+    body = c.post("/api/v1/mask", json={"path": str(src), "project": "Old rules"}).json()
+    pid = body["project"]["id"]
+    # simulate an older project: the product name was masked as a person
+    from pii_masker.app import create_app  # noqa: F401
+    st = next(r.endpoint for r in app.routes if getattr(r, "path", "") == "/api/projects/{pid}/refresh")
+    assert st
+    import asyncio
+
+    vault = None
+    for cell in (st.__closure__ or ()):
+        obj = cell.cell_contents
+        if hasattr(obj, "vault") and hasattr(obj, "refresh_masking"):
+            vault = obj.vault(pid)
+            store = obj
+    old = vault.token_for("PER", "Zoho Cliq")
+    vault.save()
+    ai = inbox / "result.txt"
+    ai.write_text(f"Summary: {old} demo went well.\n")
+    r = asyncio.run(st(pid))
+    assert r["retired"] >= 1 and r["remasked"] >= 1 and not r["failed"]
+    doc = store.documents(pid)[0]
+    masked = [v for v in doc["versions"] if v["kind"] == "masked"][-1]
+    _, data = store.read_version(masked["id"])
+    text = handler_for("x.txt").extract_text(data)
+    assert "Zoho Cliq" in text and "Ravi" not in text
+    # the old placeholder still unmasks
+    res = store.add_ai_result(pid, "result.txt", ai.read_bytes())
+    un = [v for v in res["versions"] if v["kind"] == "unmasked"][-1]
+    _, out = store.read_version(un["id"])
+    assert b"Zoho Cliq demo" in out
+
+
+def test_plugin_switch_off_by_default(env, monkeypatch):
+    import importlib
+    import subprocess
+    import sys as _sys
+
+    c, app, tmp, inbox = env
+    conn = tmp / "connection.json"
+    conn.write_text(json.dumps({"policy": app.state.policy}))
+    monkeypatch.setenv("PII_MASKER_CONNECTION", str(conn))
+    scripts = Path(__file__).parents[1] / "claude-plugin" / "plugins" / "pii-masker" / "scripts"
+    from pii_masker import plugin_switch as ps
+
+    def hook(ev):
+        r = subprocess.run([_sys.executable, str(scripts / "pii_hook.py")], input=json.dumps(ev), capture_output=True, text=True)
+        return r.stdout
+
+    read = {"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {"file_path": str(inbox / "a.xlsx")}}
+    assert not ps.is_enabled() and hook(read) == ""  # off by default: hook lets the read through unchanged
+    ps.set_enabled(True)
+    assert ps.is_enabled() and '"deny"' in hook(read)  # on: masking required, and no server here, so fail closed
+    flip = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "python -m pii_masker plugin off"}}
+    assert '"deny"' in hook(flip)  # only the user can turn it off
+    write = {"hook_event_name": "PreToolUse", "tool_name": "Write", "tool_input": {"file_path": str(ps.settings_path())}}
+    assert '"deny"' in hook(write)
+    ps.set_enabled(False)
+    assert hook(flip) == ""
+    _sys.path.insert(0, str(scripts))
+    pc = importlib.reload(importlib.import_module("pii_common"))
+    assert pc.classify(ps.settings_path())[0] == "deny"
+
+
+def _store(app):
+    ep = next(r.endpoint for r in app.routes if getattr(r, "path", "") == "/api/projects/{pid}/refresh")
+    return next(c.cell_contents for c in ep.__closure__ if hasattr(c.cell_contents, "keep_unmasked"))
+
+
+def test_keep_unmasked_leaves_chosen_values_as_text(env):
+    c, app, tmp, inbox = env
+    from pii_masker.formats import handler_for
+
+    src = inbox / "people.csv"
+    src.write_text("Name,Email,Note\nRavi Kumar Subramanian,ravi.k@example.com,Ravi called Meena Iyer\n"
+                   "Meena Iyer,meena.iyer@example.com,ok\n")
+    body = c.post("/api/v1/mask", json={"path": str(src), "project": "Keep test"}).json()
+    pid = body["project"]["id"]
+    store = _store(app)
+    ents = {e["value"]: e for e in store.entities(pid)}
+    did = store.documents(pid)[0]["id"]
+    old = ents["Ravi Kumar Subramanian"]["token"]
+    nv = store.keep_unmasked(did, [old])
+    assert nv["kind"] == "masked" and nv["report"]["leak_check"]["passed"]
+    text = handler_for("x.csv").extract_text(store.read_version(nv["id"])[1])
+    assert "Ravi Kumar Subramanian" in text and "Ravi called" in text  # full name and its free part
+    assert "Meena" not in text and "example.com" not in text           # everything else still masked
+    assert "Ravi Kumar Subramanian" in store.project(pid)["dictionary"]["allow"]
+    # the old placeholder still unmasks
+    res = store.add_ai_result(pid, "r.txt", f"Top: {old}\n".encode())
+    un = [v for v in res["versions"] if v["kind"] == "unmasked"][-1]
+    assert b"Ravi Kumar Subramanian" in store.read_version(un["id"])[1]
+    with pytest.raises(Exception):
+        store.keep_unmasked(did, [old])  # already unmasked

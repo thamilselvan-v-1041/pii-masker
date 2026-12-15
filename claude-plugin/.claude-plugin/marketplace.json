@@ -1,0 +1,12 @@
+{
+  "name": "pii-masker-local",
+  "owner": { "name": "PII Masker (local)" },
+  "metadata": { "description": "Local marketplace for the PII Masker Claude Code plugin." },
+  "plugins": [
+    {
+      "name": "pii-masker",
+      "source": "./plugins/pii-masker",
+      "description": "Masks customer files on this computer before Claude reads them and unmasks results locally, so Claude never sees real PII."
+    }
+  ]
+}

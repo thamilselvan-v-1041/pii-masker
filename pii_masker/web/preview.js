@@ -1,0 +1,373 @@
+"use strict";
+(() => {
+  const TOKEN = document.querySelector('meta[name="app-token"]').content;
+  const VID = document.querySelector('meta[name="version-id"]').content;
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  const TOKEN_RE = /(?<![A-Za-z0-9])(?:PER|ORG|EML|PHN|ADR|IDN|ACC|CRD|UPI|URL|IPA|DOB|LOC|CUS|DOC)_[0-9A-Za-z]{9}(?![A-Za-z0-9])/gi;
+  const TYPE_NAMES = { PER: "Person", ORG: "Organisation", EML: "Email", PHN: "Phone", ADR: "Address", IDN: "ID number", ACC: "Bank account",
+    CRD: "Card", UPI: "UPI", URL: "Personal URL", IPA: "IP address", DOB: "Date of birth", LOC: "Location", CUS: "Custom", DOC: "Document" };
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const colName = (i) => { let s = ""; i += 1; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
+
+  const cache = {};
+  const state = { base: null, mode: "both", hiddenTypes: new Set(), cursor: {}, picked: new Set(), canKeep: false };
+
+  async function api(path, raw = false, body = undefined) {
+    const res = await fetch(path, body === undefined ? { headers: { "X-PII-Token": TOKEN } }
+      : { method: "POST", headers: { "X-PII-Token": TOKEN, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!res.ok) { let m = res.statusText; try { m = (await res.json()).detail || m; } catch (_) { /* */ } throw new Error(m); }
+    return raw ? res : res.json();
+  }
+  const load = async (vid) => (cache[vid] ||= await api(`/api/versions/${vid}/render`));
+  function toast(msg, kind = "") {
+    const el = document.createElement("div"); el.className = `toast ${kind}`; el.textContent = msg;
+    $("#toasts").appendChild(el); setTimeout(() => el.remove(), 6000);
+  }
+
+  // ------------------------------------------------------------------ highlighting
+  let byToken = {};
+  let valueRe = null, byValue = {};
+
+  function prepare(entities) {
+    byToken = {}; byValue = {};
+    for (const e of entities) byToken[e.token.toUpperCase()] = e;
+    const vals = entities.filter((e) => !e.part && !e.retired && e.value.length >= 2).sort((a, b) => b.value.length - a.value.length);
+    for (const e of vals) byValue[esc(e.value).toLowerCase()] ||= e;
+    valueRe = vals.length ? new RegExp(`(?<![A-Za-z0-9])(?:${vals.map((e) => reEsc(esc(e.value))).join("|")})(?![A-Za-z0-9])`, "gi") : null;
+  }
+
+  // Plain views (original / what the AI sees) keep an unstyled <mark> only so a list click can find and select it.
+  function hlTokens(text, both) {
+    return esc(text).replace(TOKEN_RE, (m) => {
+      const e = byToken[m.toUpperCase()];
+      const t = e ? e.type : m.slice(0, 3).toUpperCase();
+      if (!both) return `<mark class="pii" data-k="${m.toUpperCase()}" data-t="${t}">${m}</mark>`;
+      const title = e ? `${TYPE_NAMES[t] || t} · ${m}` : "Placeholder not found in this project's vault";
+      const inner = e ? `<span class="rv">${esc(e.value)}</span><span class="tk">${m}</span>` : m;
+      return `<mark class="pii chip t-${t}" data-k="${m.toUpperCase()}" data-t="${t}" title="${esc(title)}">${inner}</mark>`;
+    });
+  }
+  function hlValues(text) {
+    const h = esc(text);
+    if (!valueRe) return h;
+    return h.replace(valueRe, (m) => {
+      const e = byValue[m.toLowerCase()];
+      if (!e) return m;
+      return `<mark class="pii" data-k="${e.token}" data-t="${e.type}">${m}</mark>`;
+    });
+  }
+
+  // ------------------------------------------------------------------ drawing
+  function draw(r, display) {
+    const hl = display === "real" ? hlValues : (t) => hlTokens(t, display === "both");
+    const tabs = [], sections = [];
+    const isSheet = r.blocks.some((b) => b.type === "sheet");
+    let paper = [];
+    const flushPaper = () => { if (paper.length) { sections.push({ html: `<div class="paper">${paper.join("")}</div>` }); paper = []; } };
+    const table = (rows) => `<table>${rows.map((row) => `<tr>${row.map((c) => `<td>${hl(c)}</td>`).join("")}</tr>`).join("")}</table>`;
+    const para = (b) => b.style === "h1" ? `<h1>${hl(b.text)}</h1>` : b.style === "h2" ? `<h2>${hl(b.text)}</h2>`
+      : `<p class="${b.style}">${hl(b.text)}</p>`;
+
+    for (const b of r.blocks) {
+      if (b.type === "sheet") {
+        const ncol = Math.max(0, ...b.rows.map((x) => x.length));
+        const head = `<thead><tr><th></th>${Array.from({ length: ncol }, (_, i) => `<th>${colName(i)}</th>`).join("")}</tr></thead>`;
+        const body = b.rows.map((row, i) => `<tr class="${i === 0 ? "hdr" : ""}"><td class="rn">${i + 1}</td>${Array.from({ length: ncol }, (_, j) => {
+          const c = row[j] ?? "";
+          return c.startsWith("=") ? `<td class="formula">${esc(c)}</td>` : `<td>${hl(c)}</td>`;
+        }).join("")}</tr>`).join("");
+        tabs.push(b.name);
+        sections.push({ tab: true, html: `<table class="xl">${head}<tbody>${body}</tbody></table>` });
+      } else if (b.type === "page") {
+        flushPaper();
+        const boxes = b.boxes.map((x) => {
+          const e = x.value ? { value: x.value, token: x.token, type: x.token.slice(0, 3) } : byToken[x.token.toUpperCase()];
+          const t = e ? e.type : x.token.slice(0, 3);
+          const style = `left:${(x.x0 / b.w) * 100}%;top:${(x.y0 / b.h) * 100}%;width:${((x.x1 - x.x0) / b.w) * 100}%;height:${((x.y1 - x.y0) / b.h) * 100}%`;
+          if (display !== "both") return `<div class="box" data-k="${x.token.toUpperCase()}" data-t="${t}" style="${style}"></div>`;
+          const title = e ? `${TYPE_NAMES[t] || t} · ${x.token}` : "not in vault";
+          const lbl = e && !x.value ? `<span class="lbl">${esc(e.value)}</span>` : "";
+          const tip = `<span class="tip"><span class="tip-type">${esc(TYPE_NAMES[t] || t)}</span>${esc(x.token)}</span>`;
+          return `<div class="box chip t-${t}" data-k="${x.token.toUpperCase()}" data-t="${t}" style="${style}" aria-label="${esc(title)}">${lbl}${tip}</div>`;
+        }).join("");
+        sections.push({ html: `<div class="page" data-w="${b.w}"><img src="${b.image}" alt="Page ${b.no}">${boxes}</div><div class="page-no">Page ${b.no}</div>` });
+      } else if (b.type === "slide") {
+        flushPaper();
+        sections.push({ html: `<div class="paper"><div class="slide-no">Slide ${b.no}</div>${b.items.map((it) => it.type === "table" ? table(it.rows) : para(it)).join("")}</div>` });
+      } else if (b.type === "table") paper.push(table(b.rows));
+      else if (b.type === "p") paper.push(para(b));
+      else if (b.type === "text") paper.push(`<div class="textdoc">${hl(b.text)}</div>`);
+    }
+    flushPaper();
+    if (r.truncated) sections.push({ html: `<p class="muted" style="text-align:center">Preview shows the first part of a very large file.</p>` });
+
+    const body = $("#pvBody");
+    document.body.dataset.display = display;
+    body.innerHTML = sections.map((s, i) => `<section data-i="${i}" ${s.tab ? "data-tab" : ""}>${s.html}</section>`).join("");
+    const tabEl = $("#pvTabs");
+    tabEl.innerHTML = isSheet && tabs.length > 1 ? tabs.map((n, i) => `<button data-tab="${i}">${esc(n)}</button>`).join("") : "";
+    const showTab = (i) => {
+      $$("section[data-tab]", body).forEach((s, j) => { s.hidden = j !== i; });
+      $$("button", tabEl).forEach((b, j) => b.classList.toggle("on", j === i));
+    };
+    $$("button", tabEl).forEach((b) => { b.onclick = () => showTab(+b.dataset.tab); });
+    if (tabEl.innerHTML) showTab(0);
+    state.showTab = showTab;
+    applyHidden();
+    side();
+    fitObserver.disconnect();
+    $$(".page", body).forEach((pg) => fitObserver.observe(pg));
+    fitLabels();
+    if (state.sel) select(state.sel, false);
+  }
+
+  // PDF "Masked + real values": the real value sits inside its box, sized to the line it replaces.
+  function fitLabels() {
+    $$(".page", $("#pvBody")).forEach((pg) => {
+      const minPx = (pg.clientWidth / (+pg.dataset.w || 612)) * 8.5;  // never smaller than ~8.5pt body text
+      $$(".box.chip .lbl", pg).forEach((l) => {
+        l.style.fontSize = `${Math.max(minPx, l.parentElement.clientHeight * 0.74)}px`;
+      });
+    });
+  }
+  // re-fit when a page image loads or the page is resized (labels are measured from the box height)
+  const fitObserver = new ResizeObserver(() => fitLabels());
+
+  // ------------------------------------------------------------------ side panel
+  function side() {
+    const marks = $$("[data-k]", $("#pvBody"));
+    const count = {}, typeCount = {};
+    for (const m of marks) { count[m.dataset.k] = (count[m.dataset.k] || 0) + 1; typeCount[m.dataset.t] = (typeCount[m.dataset.t] || 0) + 1; }
+    const list = Object.keys(count).map((k) => byToken[k] || { token: k, type: k.slice(0, 3), value: "(not in vault)" });
+    list.sort((a, b) => a.type.localeCompare(b.type) || (count[b.token.toUpperCase()] - count[a.token.toUpperCase()]));
+    $("#pvLegend").innerHTML = Object.entries(typeCount).sort((a, b) => b[1] - a[1]).map(([t, n]) =>
+      `<button class="t-${t} ${state.hiddenTypes.has(t) ? "off" : ""}" data-type="${t}" title="Show / hide">${esc(TYPE_NAMES[t] || t)} ${n}</button>`).join("");
+    $$("#pvLegend button").forEach((b) => { b.onclick = () => {
+      const t = b.dataset.type; state.hiddenTypes.has(t) ? state.hiddenTypes.delete(t) : state.hiddenTypes.add(t);
+      b.classList.toggle("off"); applyHidden(); }; });
+    const q = ($("#pvFilter").value || "").toLowerCase();
+    const shown = list.filter((e) => !q || e.value.toLowerCase().includes(q) || e.token.toLowerCase().includes(q));
+    const canKeep = state.canKeep;
+    const groups = [];
+    for (const e of shown) { const g = groups[groups.length - 1]; if (g && g.type === e.type) g.items.push(e); else groups.push({ type: e.type, items: [e] }); }
+    const row = (e) => { const k = e.token.toUpperCase();
+      return `<div class="pv-item t-${e.type} ${state.sel === k ? "on" : ""} ${canKeep ? "pick" : ""}" data-k="${k}">`
+        + (canKeep ? `<input type="checkbox" class="pv-check" data-k="${k}" ${state.picked.has(k) ? "checked" : ""} title="Choose to keep this value unmasked">` : "")
+        + `<span class="val">${esc(e.value)}</span><span class="cnt">×${count[k]}</span>
+       <span class="tok">${esc(e.token)} · ${esc(TYPE_NAMES[e.type] || e.type)}</span></div>`; };
+    const head = (g) => { const ks = g.items.map((e) => e.token.toUpperCase()), n = ks.filter((k) => state.picked.has(k)).length;
+      return `<label class="pv-group t-${g.type}">` + (canKeep ? `<input type="checkbox" class="pv-check-all" data-type="${g.type}" ${n && n === ks.length ? "checked" : ""} ${n && n < ks.length ? "data-mixed" : ""} title="Choose all ${esc(TYPE_NAMES[g.type] || g.type)} values">` : "")
+        + `<span>${esc(TYPE_NAMES[g.type] || g.type)}</span><span class="cnt">${g.items.length}</span></label>`; };
+    $("#pvList").innerHTML = groups.map((g) => head(g) + g.items.map(row).join("")).join("") || `<p class="muted">Nothing masked in this file.</p>`;
+    $$(".pv-check-all[data-mixed]").forEach((c) => { c.indeterminate = true; });
+    state.groupKeys = Object.fromEntries(groups.map((g) => [g.type, g.items.map((e) => e.token.toUpperCase())]));
+    $("#pvList").onclick = (ev) => {
+      if (ev.target.classList.contains("pv-check")) { const k = ev.target.dataset.k; ev.target.checked ? state.picked.add(k) : state.picked.delete(k); side(); return; }
+      if (ev.target.classList.contains("pv-check-all")) { const on = ev.target.checked; for (const k of state.groupKeys[ev.target.dataset.type] || []) on ? state.picked.add(k) : state.picked.delete(k); side(); return; }
+      if (ev.target.closest(".pv-group")) return;
+      const it = ev.target.closest(".pv-item"); if (it) jump(it.dataset.k);
+    };
+    keepBar();
+    const r = state.base.report;
+    const leak = state.base.version.kind === "masked" && r?.leak_check
+      ? (r.leak_check.passed ? `<span class="status ok">✓ Leak check passed</span>` : `<span class="status bad">✕ Leak check failed</span>`) : "";
+    $("#pvStats").innerHTML = leak;
+  }
+  $("#pvFilter").oninput = side;
+
+  // ------------------------------------------------------------------ keep values unmasked
+  // The user picks values (one by one, or a whole type) that should stay as real text in the masked file.
+  // They go on the project's never-mask list and the file is masked again; nothing changes until confirmed.
+  function keepBar() {
+    const bar = $("#pvKeep"), n = state.picked.size;
+    bar.hidden = !state.canKeep || !n;
+    if (bar.hidden) return;
+    bar.innerHTML = `<span><b>${n}</b> chosen</span><button class="btn small ghost" data-act="clear">Clear</button>`
+      + `<button class="btn small primary" data-act="keep">Keep unmasked…</button>`;
+  }
+  $("#pvKeep").onclick = (ev) => {
+    const act = ev.target.dataset.act;
+    if (act === "clear") { state.picked.clear(); side(); }
+    if (act === "keep") confirmKeep();
+  };
+  function confirmKeep() {
+    const vals = [...state.picked].map((k) => byToken[k]).filter(Boolean);
+    const m = document.createElement("div"); m.className = "modal";
+    m.innerHTML = `<div class="modal-box pv-confirm"><div class="modal-head"><h2>Keep ${vals.length} value${vals.length > 1 ? "s" : ""} unmasked?</h2></div>
+      <div class="modal-body"><p class="callout warn">These values will appear as <b>real text</b> in the masked file, so the AI <b>will see them</b>.</p>
+      <ul class="pv-keep-list">${vals.map((e) => `<li class="t-${e.type}"><span class="val">${esc(e.value)}</span> <span class="muted">${esc(TYPE_NAMES[e.type] || e.type)}</span></li>`).join("")}</ul>
+      <p class="muted">They are added to this project's never-mask list (you can remove them there) and this file is masked again as a new version. Other files in the project change the next time they are masked.</p></div>
+      <div class="modal-foot"><button class="btn" data-act="no">Cancel</button><button class="btn primary" data-act="yes">Keep unmasked</button></div></div>`;
+    document.body.appendChild(m);
+    m.onclick = async (ev) => {
+      const act = ev.target.dataset.act;
+      if (ev.target === m || act === "no") { m.remove(); return; }
+      if (act !== "yes") return;
+      ev.target.disabled = true; ev.target.textContent = "Masking again…";
+      try {
+        const v = state.base.version;
+        const nv = await api(`/api/documents/${v.document_id}/keep-unmasked`, false, { tokens: vals.map((e) => e.token) });
+        if (v.kind === "masked") location.href = `/preview/${nv.id}`; else location.reload();
+      } catch (e) { m.remove(); toast(e.message, "bad"); }
+    };
+  }
+
+  function applyHidden() {
+    $$("[data-t]", $("#pvBody")).forEach((m) => m.classList.toggle("hide", state.hiddenTypes.has(m.dataset.t)));
+  }
+
+  // Selection: every place of the chosen value gets a yellow highlight (a colour no entity type uses),
+  // the current place gets a dark ring, and the list row stays marked until something else is chosen.
+  function select(k, move = true) {
+    const body = $("#pvBody");
+    $$(".sel, .cur", body).forEach((x) => x.classList.remove("sel", "cur"));
+    $$(".pv-item.on").forEach((x) => x.classList.remove("on"));
+    state.sel = k;
+    const where = $("#pvWhere");
+    if (!k) { where.hidden = true; return; }
+    const all = $$(`[data-k="${k}"]`, body);
+    const row = $(`.pv-item[data-k="${k}"]`);
+    if (row) row.classList.add("on");
+    if (!all.length) { where.hidden = true; return; }
+    all.forEach((x) => x.classList.add("sel"));
+    if (move) state.cursor[k] = ((state.cursor[k] ?? -1) + 1) % all.length;
+    const i = Math.min(state.cursor[k] ?? 0, all.length - 1);
+    const el = all[i];
+    el.classList.add("cur");
+    const e = byToken[k];
+    where.hidden = false;
+    where.innerHTML = `<b>${esc(e ? e.value : k)}</b><span>${i + 1} of ${all.length}</span>` +
+      `<button data-d="-1" title="Previous place">‹</button><button data-d="1" title="Next place">›</button>` +
+      `<button data-d="0" title="Clear selection (Esc)">✕</button>`;
+    // after the bar above the list is shown (it moves the list), bring the chosen row into view
+    if (row) row.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    if (!move) return;
+    const sec = el.closest("section[data-tab]");
+    if (sec && sec.hidden && state.showTab) state.showTab($$("section[data-tab]", body).indexOf(sec));
+    el.scrollIntoView({ block: "center", inline: "center", behavior: "smooth" });
+  }
+  const jump = (k) => select(k, true);
+  // "Masked + real values": clicking a value in the file selects it, here and in the side list.
+  $("#pvBody").addEventListener("click", (ev) => {
+    if (document.body.dataset.display !== "both") return;
+    const el = ev.target.closest("[data-k]");
+    if (!el) return;
+    const k = el.dataset.k;
+    if (!$(`.pv-item[data-k="${k}"]`) && $("#pvFilter").value) { $("#pvFilter").value = ""; side(); }  // row hidden by the filter
+    state.cursor[k] = $$(`[data-k="${k}"]`, $("#pvBody")).indexOf(el);
+    select(k, false);
+  });
+  $("#pvWhere").onclick = (ev) => {
+    const d = ev.target.dataset.d;
+    if (d === undefined || !state.sel) return;
+    if (d === "0") { select(null); return; }
+    const n = $$(`[data-k="${state.sel}"]`, $("#pvBody")).length;
+    if (d === "-1") state.cursor[state.sel] = ((state.cursor[state.sel] ?? 0) - 2 + 2 * n) % n;
+    select(state.sel, true);
+  };
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") { if (document.body.classList.contains("full")) setFull(false); else select(null); }
+    if ((ev.key === "f" || ev.key === "F") && !ev.metaKey && !ev.ctrlKey && !/INPUT|TEXTAREA|SELECT/.test(ev.target.tagName)) setFull(!document.body.classList.contains("full"));
+  });
+
+  // Full view: the file fills the window (screen-wide when the browser allows), the side list and header are hidden.
+  function setFull(on) {
+    document.body.classList.toggle("full", on);
+    // keep the selection bar (value, "1 of 3", ‹ ›) on screen: it lives in the side panel, which full view hides
+    const where = $("#pvWhere");
+    if (on) document.body.appendChild(where); else $("#pvFilter").parentElement.insertBefore(where, $("#pvList"));
+    const b = $("#pvFull");
+    b.textContent = on ? "⤡" : "⤢";
+    b.title = on ? "Exit full view (Esc)" : "Full view (F)";
+    b.setAttribute("aria-label", on ? "Exit full view" : "Full view");
+    try {
+      if (on && !document.fullscreenElement && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
+      if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    } catch (_) { /* full view still works without browser full screen */ }
+    const cur = $(".cur", $("#pvBody"));
+    setTimeout(() => { fitLabels(); if (cur) cur.scrollIntoView({ block: "center" }); }, 60);
+  }
+  $("#pvFull").onclick = () => setFull(!document.body.classList.contains("full"));
+  document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && document.body.classList.contains("full")) setFull(false); });
+
+  // ------------------------------------------------------------------ modes
+  function counterpart(base) {
+    const v = base.version, sib = base.siblings;
+    if (v.kind === "masked" || v.kind === "unmasked") return v.parent_id && sib.find((s) => s.id === v.parent_id);
+    const kids = sib.filter((s) => s.kind === (v.kind === "original" ? "masked" : "unmasked") && s.id !== v.id);
+    return kids.length ? kids[kids.length - 1] : null;
+  }
+
+  async function setMode(mode) {
+    state.mode = mode;
+    $$("#pvMode button").forEach((b) => b.classList.toggle("on", b.dataset.mode === mode));
+    const base = state.base, other = counterpart(base);
+    const realBase = base.real_values;
+    let r = base, display;
+    if (mode === "real") { if (!realBase) r = await load(other.id); display = "real"; }
+    else { if (realBase) r = await load(other.id); display = mode; }
+    prepare([...base.entities, ...(r.entities || [])]);
+    draw(r, display);
+  }
+
+  // ------------------------------------------------------------------ versions of this file
+  // Beside the file name: which version is open, and every saved version of this file with why it was made.
+  const when = (t) => new Date(t * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  function versions(base) {
+    const v = base.version, sib = base.siblings;
+    const latest = {};
+    for (const x of sib) latest[x.kind] = x.id;  // siblings come oldest first
+    const older = latest[v.kind] !== v.id;
+    const btn = $("#pvVer"), pop = $("#pvVerList");
+    btn.innerHTML = `v${v.no} · ${older ? "older copy" : "latest"} <span class="caret">▾</span>`;
+    btn.classList.toggle("older", older);
+    pop.innerHTML = `<div class="pv-ver-head">Versions of this file</div>` + [...sib].reverse().map((x) => {
+      const firstMasked = sib.find((y) => y.kind === "masked")?.id === x.id;
+      const why = (x.note || "").replace(/^Masked · /, "").replace(/^Masked$/, firstMasked ? "first masking" : "masked again");
+      const meta = [x.kind === "masked" ? why : (x.note || ""), x.masked != null && x.masked !== undefined ? `${x.masked} values masked` : "", x.created ? when(x.created) : ""].filter(Boolean).join(" · ");
+      return `<a class="pv-ver-row ${x.id === v.id ? "cur" : ""}" role="menuitem" href="/preview/${x.id}">`
+        + `<span class="no">v${x.no}</span><span class="kind ${x.kind}">${esc(x.kind_label)}</span>`
+        + (latest[x.kind] === x.id ? `<span class="tag">latest</span>` : "")
+        + (x.id === v.id ? `<span class="open">open</span>` : "")
+        + `<span class="meta">${esc(meta)}</span></a>`;
+    }).join("");
+    const show = (on) => {
+      pop.hidden = !on; btn.setAttribute("aria-expanded", on);
+      if (!on) return;
+      pop.style.left = "0px";  // keep the list inside the window
+      const over = pop.getBoundingClientRect().right - (innerWidth - 12);
+      if (over > 0) pop.style.left = -over + "px";
+    };
+    btn.onclick = (ev) => { ev.stopPropagation(); show(pop.hidden); };
+    document.addEventListener("click", (ev) => { if (!ev.target.closest(".pv-ver-wrap")) show(false); });
+    document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && !pop.hidden) { show(false); ev.stopImmediatePropagation(); } }, true);
+  }
+
+  async function main() {
+    if (!VID) { $("#pvBody").innerHTML = `<p>Unknown file.</p>`; return; }
+    const base = (state.base = await load(VID));
+    $("#pvName").textContent = base.version.filename;
+    $("#pvKind").textContent = base.kind_label;
+    $("#pvKind").className = `kind ${base.version.kind}`;
+    document.title = `Preview · ${base.version.filename}`;
+    versions(base);
+    $("#pvDownload").onclick = async () => {
+      const res = await api(`/api/versions/${VID}/download`, true);
+      const a = document.createElement("a"); a.href = URL.createObjectURL(await res.blob()); a.download = base.version.filename; a.click();
+    };
+    const other = counterpart(base);
+    const masked = !base.real_values;
+    state.canKeep = base.version.kind === "masked" || (base.version.kind === "original" && !!other);
+    const modes = [
+      { id: "tok", label: "Masked (what the AI sees)", ok: masked || !!other },
+      { id: "both", label: "Masked + real values", ok: masked || !!other },
+      { id: "real", label: masked ? "Original file" : "Real values", ok: !masked || !!other },
+    ];
+    $("#pvMode").innerHTML = modes.map((m) => `<button data-mode="${m.id}" ${m.ok ? "" : "disabled title='No matching version'"}>${m.label}</button>`).join("");
+    $$("#pvMode button").forEach((b) => { b.onclick = () => setMode(b.dataset.mode).catch((e) => toast(e.message, "bad")); });
+    await setMode(masked ? "both" : (other ? "both" : "real"));
+  }
+  main().catch((e) => { $("#pvBody").innerHTML = `<p class="callout bad">${esc(e.message)}</p>`; });
+})();

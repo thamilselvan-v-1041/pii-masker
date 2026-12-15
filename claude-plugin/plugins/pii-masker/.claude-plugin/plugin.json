@@ -1,0 +1,10 @@
+{
+  "name": "pii-masker",
+  "version": "0.2.0",
+  "description": "Masks Excel, Word, PowerPoint, PDF, CSV and text files through the local PII Masker app before Claude reads them, and unmasks Claude's results on this computer only.",
+  "author": { "name": "thamilselvan-v-1041" },
+  "homepage": "https://github.com/thamilselvan-v-1041/pii-masker",
+  "repository": "https://github.com/thamilselvan-v-1041/pii-masker",
+  "license": "MIT",
+  "keywords": ["pii", "privacy", "masking", "redaction"]
+}

@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="app-token" content="__APP_TOKEN__">
+<title>PII Masker</title>
+<link rel="stylesheet" href="/static/styles.css?v=__VERSION__">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="logo">◧</span> PII Masker</div>
+  <div class="top-right">
+    <a class="pill link" href="/activity" target="_blank" rel="noopener" title="Files Claude asked to mask or unmask">Claude activity</a>
+    <span class="pill" title="Masking, the vault and unmasking all run on this computer">🔒 Local only</span>
+    <span class="pill" id="modelStatus"></span>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <div class="side-head">
+      <h2>Projects</h2>
+      <button class="icon-btn add" id="newProjectBtn" title="New project" aria-label="New project">＋</button>
+    </div>
+    <ul id="projectList" class="project-list"></ul>
+    <button class="link-btn subtle" id="projectTrashBtn">Deleted projects</button>
+  </aside>
+
+  <main id="main">
+    <section id="emptyState" class="empty" hidden>
+      <div class="empty-icon">◧</div>
+      <h1>Mask before AI. Unmask after.</h1>
+      <p class="muted">Real customer data never leaves this computer.</p>
+      <button class="btn primary lg" id="emptyNewBtn">Create a project</button>
+    </section>
+
+    <section id="projectView" hidden>
+      <div class="proj-head">
+        <h1 id="projName" class="editable" title="Click to rename"></h1>
+        <div class="toolbar">
+          <button class="tool" data-act="share" title="Download a ZIP of masked files"><span>📦</span>Share</button>
+          <button class="tool" data-act="dictionary" title="Words to always or never mask"><span>📖</span>Rules</button>
+          <button class="tool" data-act="entities" title="Real values and their placeholders"><span>🔑</span>Vault</button>
+          <div class="menu">
+            <button class="tool" id="moreBtn" title="More"><span>⋯</span>More</button>
+            <div class="menu-pop" id="moreMenu" hidden>
+              <button data-act="history">Activity history</button>
+              <button data-act="trash">Trash</button>
+              <button data-act="settings">Project settings</button>
+              <button data-act="refresh">Update masking to current rules</button>
+              <button data-act="reveal">Open project folder</button>
+              <hr>
+              <button data-act="deleteProject" class="danger">Delete project</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="actions">
+        <div class="action primary" id="maskDrop" tabindex="0" role="button">
+          <div class="a-step">1</div>
+          <div class="a-body">
+            <h3>Mask files</h3>
+            <p>Drop files or click to choose</p>
+            <small>Excel · Word · PowerPoint · PDF · CSV · JSON · Text · ZIP</small>
+          </div>
+          <div class="a-icon">⬆</div>
+        </div>
+        <div class="action" id="resultDrop" tabindex="0" role="button">
+          <div class="a-step">2</div>
+          <div class="a-body">
+            <h3>Unmask AI result</h3>
+            <p>Drop the file Claude or ChatGPT returned</p>
+            <small><button class="link-btn" id="copyPromptBtn">Copy AI prompt</button> to send with the masked file</small>
+          </div>
+          <div class="a-icon">⬆</div>
+        </div>
+      </div>
+
+      <div id="jobs"></div>
+
+      <div class="list-head">
+        <h2>Files <span class="count" id="docCount"></span></h2>
+        <input id="docSearch" type="search" placeholder="Search">
+      </div>
+      <div id="docList"></div>
+    </section>
+  </main>
+</div>
+
+<input type="file" id="fileInput" multiple hidden>
+<input type="file" id="resultInput" hidden>
+
+<div id="modal" class="modal" hidden>
+  <div class="modal-box">
+    <div class="modal-head"><h3 id="modalTitle"></h3><button class="icon-btn" id="modalClose" aria-label="Close">✕</button></div>
+    <div id="modalBody" class="modal-body"></div>
+    <div id="modalFoot" class="modal-foot"></div>
+  </div>
+</div>
+<div id="busy" class="busy" hidden><div class="spinner"></div><div id="busyText">Working…</div></div>
+<div id="toasts" class="toasts"></div>
+<script src="/static/app.js?v=__VERSION__"></script>
+</body>
+</html>

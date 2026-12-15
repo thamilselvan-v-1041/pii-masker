@@ -1,0 +1,12 @@
+{
+  "name": "pii-masker",
+  "owner": { "name": "thamilselvan-v-1041" },
+  "metadata": { "description": "Mask customer files on your own computer before Claude reads them; unmask results locally." },
+  "plugins": [
+    {
+      "name": "pii-masker",
+      "source": "./claude-plugin/plugins/pii-masker",
+      "description": "Masks customer files on this computer before Claude reads them and unmasks results locally, so Claude never sees real PII."
+    }
+  ]
+}

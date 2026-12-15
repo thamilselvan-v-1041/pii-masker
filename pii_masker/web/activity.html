@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="app-token" content="__APP_TOKEN__">
+<title>Claude activity · PII Masker</title>
+<link rel="stylesheet" href="/static/styles.css?v=__VERSION__">
+<link rel="stylesheet" href="/static/activity.css?v=__VERSION__">
+</head>
+<body class="act">
+<header class="topbar">
+  <a class="brand back" href="/" title="Back to projects">← PII Masker</a>
+  <div class="act-title">Claude activity</div>
+  <div class="top-right">
+    <label class="plugin-switch" title="When off, the Claude Code plugin does not mask or block anything">
+      <span id="pluginLabel">Claude masking: …</span>
+      <input type="checkbox" id="pluginToggle" role="switch" disabled>
+      <span class="track" aria-hidden="true"></span>
+    </label>
+    <span class="pill">🔒 Logged on this computer only</span>
+  </div>
+</header>
+<main class="act-main">
+  <div class="plugin-off-note" id="pluginOff" hidden>Claude masking is <b>off</b>. Files Claude reads in Claude Code are <b>not</b> masked and nothing is blocked. Turn it on above before working on customer files.</div>
+  <div class="act-cards" id="cards"></div>
+  <div class="act-bar">
+    <div class="seg" id="fAction">
+      <button data-v="" class="on">All</button><button data-v="mask">Mask</button><button data-v="unmask">Unmask</button><button data-v="blocked">Blocked</button>
+    </div>
+    <input type="search" id="fText" placeholder="Filter by file, tool or session">
+    <span class="spacer"></span>
+    <label class="muted small"><input type="checkbox" id="auto" checked> Auto-refresh</label>
+    <button class="btn small" id="refresh">Refresh</button>
+  </div>
+  <div class="act-table-wrap">
+    <table class="act-table">
+      <thead><tr><th>Time</th><th>Request</th><th>Tool</th><th>File</th><th>Result</th><th>Masked / unmasked version</th><th>Took</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="empty-note muted" id="empty" hidden>No requests yet. When Claude reads a protected file or calls the masking tools, each request appears here.</div>
+  </div>
+</main>
+<script src="/static/activity.js?v=__VERSION__"></script>
+</body>
+</html>

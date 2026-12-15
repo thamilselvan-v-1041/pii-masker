@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+data/
+.pytest_cache/
+eval/out/
+workspace/
+.DS_Store
+# private: customer files, local settings, hand-made test files
+inbox/
+.claude/
+samples/abcdground_truth.txt
+samples/masked_test_manual_files/
+samples/ground_truth.json
