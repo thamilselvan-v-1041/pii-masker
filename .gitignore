@@ -19,3 +19,6 @@ macos/build/
 *.swo
 app.log
 install.log
+windows/build/
+windows/bin/
+windows/obj/

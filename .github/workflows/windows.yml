@@ -1,0 +1,64 @@
+# Builds the Windows tray app and installer on a Windows machine and stores releases/PII-Masker-Setup.exe.
+name: Windows app
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "windows/**"
+      - "pii_masker/**"
+      - "*.ps1"
+      - "start.bat"
+      - "requirements.txt"
+      - ".github/workflows/windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+
+      - name: Check the PowerShell scripts parse
+        shell: pwsh
+        run: |
+          foreach ($f in Get-ChildItem *.ps1, windows\*.ps1) {
+            $errs = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$errs) | Out-Null
+            if ($errs) { $errs | ForEach-Object { Write-Error "$($f.Name): $_" }; exit 1 }
+          }
+
+      - name: Build app and installer
+        shell: pwsh
+        run: ./windows/build.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PII-Masker-Setup
+          path: releases/PII-Masker-Setup.exe
+
+      - name: Save the installer in releases/
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add releases/PII-Masker-Setup.exe
+          git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git commit -m "Build Windows installer"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          }

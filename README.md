@@ -8,8 +8,8 @@ Mask customer PII before giving files to Claude or ChatGPT, then restore the rea
 
 | | Needed |
 |---|---|
-| System | macOS 12+, Linux or Windows |
-| Software | Claude Code. Python 3.10+ and git for the command-line install (the Mac app sets up Python itself) |
+| System | macOS 12+, Windows 10/11 or Linux |
+| Software | Claude Code. Python 3.10+ and git for the command-line install (the Mac and Windows apps set up Python themselves) |
 | Memory | about 400 MB while masking |
 | Disk | about 600 MB |
 | Internet | first install only; after that it runs offline |
@@ -27,7 +27,12 @@ Mask customer PII before giving files to Claude or ChatGPT, then restore the rea
 curl -fsSL https://raw.githubusercontent.com/thamilselvan-v-1041/pii-masker/main/install.sh | bash
 ```
 
-**Windows**, PowerShell (not yet tested on a real Windows machine):
+**Windows** (Windows 10 or 11; not yet tested on a real Windows PC)
+1. Download [PII-Masker-Setup.exe](https://github.com/thamilselvan-v-1041/pii-masker/raw/main/releases/PII-Masker-Setup.exe) and run it (no admin rights needed). If SmartScreen warns, click **More info** → **Run anyway**.
+2. PII Masker opens: choose the install folder and click **Install**. Same steps, progress bar and error details as on the Mac.
+3. Start the server from the **PII Masker icon** in the system tray. If you don't see it, click **^** next to the clock, or open PII Masker again from the Start menu to show its menu.
+
+Or in PowerShell, from the folder you want it in:
 ```powershell
 irm https://raw.githubusercontent.com/thamilselvan-v-1041/pii-masker/main/install.ps1 | iex
 ```
@@ -49,15 +54,17 @@ irm https://raw.githubusercontent.com/thamilselvan-v-1041/pii-masker/main/instal
 
 **Menu bar icon** (filled shield = running): Start / Stop server, Open PII Masker, Add / Remove Claude plugin, Logs (server and install), Update…, Show install folder, Uninstall…. If the menu bar is full and macOS hides the icon (Macs with a notch), open PII Masker again from Applications: its menu appears where your pointer is.
 
-**Commands**, inside the `pii-masker` folder:
+The Windows tray icon has the same menu.
 
-| Command | What it does |
-|---|---|
-| `./start.sh` | Start the server at http://127.0.0.1:8765 (`--port N`, `--no-browser`) |
-| `./stop.sh` | Stop the server |
-| `./plugin.sh add` / `remove` / `status` | Add, remove or check the Claude Code plugin |
-| `./install.sh` | Update; finished steps are skipped and your data is kept |
-| `./uninstall.sh` | Remove everything (below) |
+**Commands**, inside the `pii-masker` folder (Windows: run the `.ps1` files with `powershell -ExecutionPolicy Bypass -File …`):
+
+| Mac / Linux | Windows | What it does |
+|---|---|---|
+| `./start.sh` | `start.bat` | Start the server at http://127.0.0.1:8765 (`--port N`, `--no-browser`) |
+| `./stop.sh` | `stop.ps1` | Stop the server |
+| `./plugin.sh add` / `remove` / `status` | `plugin.ps1 add` / `remove` / `status` | Add, remove or check the Claude Code plugin |
+| `./install.sh` | `install.ps1` | Update; finished steps are skipped and your data is kept |
+| `./uninstall.sh` | `uninstall.ps1` | Remove everything (below) |
 
 Plugin by hand, inside Claude Code: `/plugin marketplace add thamilselvan-v-1041/pii-masker` then `/plugin install pii-masker@pii-masker`. For Claude desktop: upload [pii-masker-plugin.zip](https://github.com/thamilselvan-v-1041/pii-masker/raw/main/releases/pii-masker-plugin.zip) under Plugins → Upload a plugin. The server must still run on the same computer.
 
@@ -67,7 +74,7 @@ Menu bar → **Update…**, or run `./install.sh` again. Your vault and masked f
 
 ## Uninstall
 
-Menu bar → **Uninstall…**, or `./uninstall.sh` (asks first; `--yes` skips the question). It stops the server, removes the Claude Code plugin, this install's keychain keys, `~/.pii-masker` and the install folder with its vault and masked files. **Results masked with it can never be unmasked afterwards.** The Mac app then offers to move itself to the Trash. A git clone of this repo is never deleted.
+Menu bar or tray → **Uninstall…**, or `./uninstall.sh` / `uninstall.ps1` (asks first; `--yes` / `-Yes` skips the question). It stops the server, removes the Claude Code plugin, this install's keychain keys, `~/.pii-masker` and the install folder with its vault and masked files. **Results masked with it can never be unmasked afterwards.** The Mac app then offers to move itself to the Trash; the Windows app offers to remove itself from Windows. A git clone of this repo is never deleted.
 
 Nothing is left in pip's download cache: the installer downloads without caching.
 
@@ -134,7 +141,11 @@ curl -s -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
 
 Every API request (mask, unmask, blocked read) is logged with the tool that made it, the file, counts by type and links to the original, masked, AI result and unmasked versions. Open **Claude activity** in the app's top bar (`/activity`).
 
-## Building the Mac app
+## Building the desktop apps
+
+**Windows:** `windows/` holds the tray app (`PIIMasker.cs`, .NET Framework 4.8, which Windows 10 and 11 already have) and the Inno Setup installer script. GitHub Actions (`.github/workflows/windows.yml`) builds it on every push that changes the app and saves `releases/PII-Masker-Setup.exe`. To build by hand on Windows: install the .NET SDK and Inno Setup 6, then run `windows\build.ps1`. The exe is not code-signed, so SmartScreen warns until it is.
+
+**Mac:**
 
 `macos/build_dmg.sh` compiles `macos/PIIMasker.swift` into a universal **PII Masker.app** (menu bar app with the installer, carrying this repo's source) and writes `releases/PII-Masker.dmg`. Needs the Xcode command line tools. The app is signed ad hoc only; for sharing without the macOS warning it needs an Apple Developer ID signature and notarization.
 
