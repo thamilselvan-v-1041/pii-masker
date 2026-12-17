@@ -8,8 +8,8 @@ Mask customer PII before giving files to Claude or ChatGPT, then restore the rea
 
 | Operating system | Download |
 |---|---|
-| 🍎 **macOS** (12 or later) | [**PII-Masker.dmg**](https://github.com/thamilselvan-v-1041/pii-masker/raw/main/releases/PII-Masker.dmg) — installer + menu bar app |
-| 🪟 **Windows** (10 / 11) | [**PII-Masker-Setup.exe**](https://github.com/thamilselvan-v-1041/pii-masker/raw/main/releases/PII-Masker-Setup.exe) — installer + system tray app |
+| <img src="docs/apple.svg" width="20" height="20" alt="Apple"> **macOS** (12 or later) | [**PII-Masker.dmg**](https://github.com/thamilselvan-v-1041/pii-masker/raw/main/releases/PII-Masker.dmg) |
+| <img src="docs/windows.svg" width="20" height="20" alt="Windows"> **Windows** (10 / 11) | [**PII-Masker-Setup.exe**](https://github.com/thamilselvan-v-1041/pii-masker/raw/main/releases/PII-Masker-Setup.exe) |
 
 ## Requirements
 
