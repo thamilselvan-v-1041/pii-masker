@@ -6,11 +6,10 @@ Mask customer PII before giving files to Claude or ChatGPT, then restore the rea
 
 ## Downloads
 
-| File | For |
+| Operating system | Download |
 |---|---|
-| [PII-Masker.dmg](https://github.com/thamilselvan-v-1041/pii-masker/raw/main/releases/PII-Masker.dmg) | Mac app: installer + menu bar icon |
-| [PII-Masker-Setup.exe](https://github.com/thamilselvan-v-1041/pii-masker/raw/main/releases/PII-Masker-Setup.exe) | Windows app: installer + system tray icon |
-| [pii-masker-plugin.zip](https://github.com/thamilselvan-v-1041/pii-masker/raw/main/releases/pii-masker-plugin.zip) | Plugin upload in the Claude desktop app (the server must still be installed) |
+| 🍎 **macOS** (12 or later) | [**PII-Masker.dmg**](https://github.com/thamilselvan-v-1041/pii-masker/raw/main/releases/PII-Masker.dmg) — installer + menu bar app |
+| 🪟 **Windows** (10 / 11) | [**PII-Masker-Setup.exe**](https://github.com/thamilselvan-v-1041/pii-masker/raw/main/releases/PII-Masker-Setup.exe) — installer + system tray app |
 
 ## Requirements
 
