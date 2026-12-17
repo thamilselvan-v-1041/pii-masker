@@ -83,7 +83,12 @@ if (-not $NoPlugin) {
             Write-Host "Claude Code plugin pii-masker is already installed."
         } else {
             Say "Adding the Claude Code plugin"
-            claude plugin marketplace add thamilselvan-v-1041/pii-masker
+            $mk = (claude plugin marketplace list 2>$null) -join "`n"
+            if ($mk -match "(?m)^\s*\S?\s*pii-masker\s*$") {
+                Write-Host "Marketplace pii-masker is already added."
+            } else {
+                claude plugin marketplace add thamilselvan-v-1041/pii-masker
+            }
             claude plugin install pii-masker@pii-masker
             if ($LASTEXITCODE -ne 0) { Write-Host "Plugin not installed. In Claude Code run: /plugin install pii-masker@pii-masker" }
         }

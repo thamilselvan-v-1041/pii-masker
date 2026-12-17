@@ -87,7 +87,11 @@ if [ "$PLUGIN" = 1 ]; then
       echo "Claude Code plugin pii-masker is already installed."
     else
       say "Adding the Claude Code plugin"
-      claude plugin marketplace add thamilselvan-v-1041/pii-masker || true
+      if claude plugin marketplace list 2>/dev/null | grep -qE '^[[:space:]]*❯?[[:space:]]*pii-masker[[:space:]]*$'; then
+        echo "Marketplace pii-masker is already added."
+      else
+        claude plugin marketplace add thamilselvan-v-1041/pii-masker || true
+      fi
       claude plugin install pii-masker@pii-masker || echo "Plugin not installed. In Claude Code run: /plugin install pii-masker@pii-masker"
     fi
   else
