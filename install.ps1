@@ -3,14 +3,15 @@
 #   From a copy of the repo:   powershell -ExecutionPolicy Bypass -File install.ps1
 #   Without a copy:            irm https://raw.githubusercontent.com/thamilselvan-v-1041/pii-masker/main/install.ps1 | iex
 #
-# Options (file form only):  -Start  -NoPlugin  -Small
+# Options (file form only):  -Start  -NoPlugin  -Small  -Large
+#   default: medium name model (about 400 MB of memory); -Small about 150 MB; -Large about 750 MB
 # Everything is installed on this computer only. No files of yours are uploaded.
-param([switch]$Start, [switch]$NoPlugin, [switch]$Small)
+param([switch]$Start, [switch]$NoPlugin, [switch]$Small, [switch]$Large)
 $ErrorActionPreference = "Stop"
 
 $RepoUrl = "https://github.com/thamilselvan-v-1041/pii-masker.git"
 $InstallDir = if ($env:PII_MASKER_DIR) { $env:PII_MASKER_DIR } else { Join-Path $HOME "pii-masker" }
-$Model = if ($Small) { "en_core_web_sm" } else { "en_core_web_lg" }
+$Model = if ($Small) { "en_core_web_sm" } elseif ($Large) { "en_core_web_lg" } else { "en_core_web_md" }
 
 function Say($m) { Write-Host "`n==> $m" -ForegroundColor Cyan }
 function Fail($m) { Write-Host "`nError: $m" -ForegroundColor Red; exit 1 }
@@ -71,9 +72,12 @@ if ($LASTEXITCODE -eq 0) {
     & $VPy -m spacy download $Model
     if ($LASTEXITCODE -ne 0) { Fail "Model download failed." }
 }
-if ($Small -and -not (Select-String -Path .env -Pattern PII_MASKER_NER_MODEL -Quiet -ErrorAction SilentlyContinue)) {
-    Add-Content .env "PII_MASKER_NER_MODEL=en_core_web_sm"
-}
+# Remember the chosen model for start.bat (replaces any earlier choice).
+$envLines = @()
+if (Test-Path .env) { $envLines = @(Get-Content .env | Where-Object { $_ -notmatch "^PII_MASKER_NER_MODEL=" }) }
+$envLines += "PII_MASKER_NER_MODEL=$Model"
+Set-Content -Path .env -Value $envLines
+Write-Host "Name model in use: $Model"
 
 # 5. Claude Code plugin (optional).
 if (-not $NoPlugin) {

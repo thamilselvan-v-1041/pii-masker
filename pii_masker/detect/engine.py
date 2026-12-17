@@ -35,7 +35,7 @@ class Span:
 class Settings:
     mask_locations: bool = False  # cities / states (LOC). Off: needed for analysis, not personal on their own.
     use_ner: bool = True
-    ner_model: str = field(default_factory=lambda: os.environ.get("PII_MASKER_NER_MODEL", "en_core_web_lg"))
+    ner_model: str = field(default_factory=lambda: os.environ.get("PII_MASKER_NER_MODEL", "en_core_web_md"))
     strip_images: bool = True
 
 
@@ -303,7 +303,7 @@ def get_nlp(model: str):
     try:
         import spacy
 
-        for name in (model, "en_core_web_lg", "en_core_web_md", "en_core_web_sm"):
+        for name in (model, "en_core_web_md", "en_core_web_lg", "en_core_web_sm"):
             try:
                 _NLP = spacy.load(name, exclude=["parser", "lemmatizer", "tagger", "attribute_ruler", "senter"])
                 log.info("NER model loaded: %s", name)

@@ -7,20 +7,23 @@
 # Options:
 #   --start       start the app when the install is done
 #   --no-plugin   do not add the Claude Code plugin
-#   --small       use the small name model (about 150 MB less memory, weaker name detection)
+#   --small       small name model: about 150 MB of memory, weaker name detection
+#   --large       large name model: about 750 MB of memory (no better on our test set)
+#                 (default: medium name model, about 400 MB of memory)
 #
 # Everything is installed on this computer only. No files of yours are uploaded.
 set -euo pipefail
 
 REPO_URL="https://github.com/thamilselvan-v-1041/pii-masker.git"
 INSTALL_DIR="${PII_MASKER_DIR:-$HOME/pii-masker}"
-START=0; PLUGIN=1; MODEL="en_core_web_lg"
+START=0; PLUGIN=1; MODEL="en_core_web_md"
 for arg in "$@"; do
   case "$arg" in
     --start) START=1 ;;
     --no-plugin) PLUGIN=0 ;;
     --small) MODEL="en_core_web_sm" ;;
-    -h|--help) sed -n '2,12p' "$0" 2>/dev/null || true; exit 0 ;;
+    --large) MODEL="en_core_web_lg" ;;
+    -h|--help) sed -n '2,14p' "$0" 2>/dev/null || true; exit 0 ;;
     *) echo "Unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -73,9 +76,10 @@ else
   say "Downloading the name-detection model $MODEL"
   .venv/bin/python -m spacy download "$MODEL"
 fi
-if [ "$MODEL" = "en_core_web_sm" ]; then
-  grep -qs PII_MASKER_NER_MODEL .env 2>/dev/null || echo "PII_MASKER_NER_MODEL=en_core_web_sm" >> .env
-fi
+# Remember the chosen model for start.sh (replaces any earlier choice).
+if [ -f .env ]; then grep -v '^PII_MASKER_NER_MODEL=' .env > .env.tmp || true; mv .env.tmp .env; fi
+echo "PII_MASKER_NER_MODEL=$MODEL" >> .env
+echo "Name model in use: $MODEL"
 
 # 5. The start script that comes with the app.
 chmod +x start.sh

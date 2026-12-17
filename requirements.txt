@@ -1,18 +1,17 @@
+# Runtime packages for the app. Test and sample tools are in requirements-dev.txt.
 fastapi>=0.115
 uvicorn[standard]>=0.30
 python-multipart>=0.0.9
 openpyxl>=3.1
 python-docx>=1.1
 python-pptx>=1.0
-pymupdf>=1.24
+# PyMuPDF 2.x adds onnxruntime and layout add-ons (about 200 MB) that the app does not use
+pymupdf>=1.24,<2
 lxml>=5.0
 cryptography>=42
 keyring>=25
 spacy>=3.8
-faker>=30
-pytest>=8
-httpx>=0.27
 # Local OCR for scanned PDFs: Apple Vision on macOS (most accurate), RapidOCR elsewhere
 pyobjc-framework-Vision>=10; sys_platform == "darwin"
 pyobjc-framework-Quartz>=10; sys_platform == "darwin"
-rapidocr_onnxruntime>=1.2
+rapidocr_onnxruntime>=1.2; sys_platform != "darwin"

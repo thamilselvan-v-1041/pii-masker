@@ -4,11 +4,21 @@ Mask customer PII before giving files to Claude or ChatGPT, then restore the rea
 
 **Motto: real PII never leaves this computer.** The AI only sees random placeholders such as `PER_7K3QX9MZ4`. These are never fake names or phone numbers, so they can't belong to a real person.
 
+## Requirements
+
+| | Needed |
+|---|---|
+| System | macOS, Windows or Linux |
+| Software | Python 3.10 or newer, git, Claude Code |
+| Memory (RAM) | about 400 MB while masking (medium name model, the default); 4 GB total is enough |
+| Disk | about 1 GB free (about 600 MB for the app and name model, plus download space) |
+| Internet | first install only; after that it runs fully offline |
+
 ## Quick start
 
 Everything runs on your own computer: masking, the vault of real values, and unmasking. Claude only ever receives the masked copy.
 
-You need Python 3.10 or newer and git. The first install downloads Python packages and the name-detection model (about 500 MB); none of your files are uploaded.
+See [Requirements](#requirements). The first install downloads a few hundred MB of packages and the name model; none of your files are uploaded.
 
 **macOS / Linux**, one command (installs to `~/pii-masker` and adds the Claude Code plugin):
 ```bash
@@ -20,7 +30,7 @@ curl -fsSL https://raw.githubusercontent.com/thamilselvan-v-1041/pii-masker/main
 irm https://raw.githubusercontent.com/thamilselvan-v-1041/pii-masker/main/install.ps1 | iex
 ```
 
-Already cloned the repo? Run `./install.sh` (or `install.ps1` on Windows) inside it. Options: `--start` to start the app afterwards, `--no-plugin` to skip the Claude Code plugin, `--small` for the lighter name model (in PowerShell: `-Start`, `-NoPlugin`, `-Small`). Running it again is safe: it updates the app and skips what is already installed.
+Already cloned the repo? Run `./install.sh` (or `install.ps1` on Windows) inside it. Options: `--start` to start the app afterwards, `--no-plugin` to skip the Claude Code plugin, `--small` or `--large` to pick another name model (see [Name model](#name-model)) (in PowerShell: `-Start`, `-NoPlugin`, `-Small`, `-Large`). Running it again is safe: it updates the app and skips what is already installed.
 
 New computer with nothing installed? Follow [Install on a new computer](#install-on-a-new-computer-step-by-step).
 
@@ -45,8 +55,6 @@ Scanned PDFs: on macOS, text is read with Apple Vision (about 99% accurate). On 
 ## Install on a new computer (step by step)
 
 These steps start from a computer with nothing installed. Skip any step whose tool you already have.
-
-You need: about 2 GB of free disk space, 8 GB of memory, and internet for the first install only (no files of yours are uploaded).
 
 ### macOS
 
@@ -122,7 +130,7 @@ Run the same install command again (step 7 on macOS, step 5 on Windows). It upda
 ## Run (manual setup)
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && .venv/bin/python -m spacy download en_core_web_lg
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && .venv/bin/python -m spacy download en_core_web_md
 ```
 
 ```bash
@@ -131,7 +139,17 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && .venv/bin/
 
 The app opens at http://127.0.0.1:8765. Options: `--port`, `--data <folder>` (default `./data`), `--no-browser`, `--keystore file` (default: macOS Keychain).
 
-Memory: about 850 MB including the name-detection model, so it fits comfortably in 8 GB. For a lighter setup, use `PII_MASKER_NER_MODEL=en_core_web_sm` (about 150 MB, but name detection is somewhat weaker).
+### Name model
+
+Names, companies and places have no fixed pattern, so the app finds them with a local spaCy name model (not an LLM). Pick its size with an install option; the choice is saved in `.env` as `PII_MASKER_NER_MODEL`.
+
+| Install option | Model | Memory while masking | Download |
+|---|---|---|---|
+| (default) | `en_core_web_md` | about 400 MB | about 50 MB |
+| `--small` | `en_core_web_sm` | about 150 MB | about 15 MB; misses more names |
+| `--large` | `en_core_web_lg` | about 750 MB | about 400 MB |
+
+On the synthetic test set below, medium and large give the same result, but medium can miss some mid-sentence names (see [Known limits](#known-limits-of-the-first-cut)).
 
 ## Workflow
 
@@ -154,9 +172,9 @@ The same value always gets the same placeholder within a project, so results tha
 
 ## Accuracy (measured)
 
-- Synthetic Indian business corpus (Faker en_IN, about 8.7k PII values in 1,500 documents): **recall 99.98%**, precision about 96%.
+- Synthetic Indian business corpus (Faker en_IN, about 8.7k PII values in 1,500 documents), medium name model: **recall 100%**, precision about 98%. With the large model: recall 99.99%, precision about 97%.
 - Unmasking: 100% on all 7 test formats. Changed case, spacing and single-character typos in placeholders are repaired using a checksum.
-- Run `python -m eval.evaluate --docs 1500` and `pytest`.
+- Run `python -m eval.evaluate --docs 1500` and `pytest` (first `pip install -r requirements-dev.txt`; the app itself does not need these tools).
 
 ## Sample data
 
@@ -194,6 +212,7 @@ Every API request (mask, unmask, blocked read) is logged with the tool that made
 
 - Numbers are from synthetic data. Measure on your real files before trusting the 99% figure.
 - English text plus Indian ID formats only. Indic scripts are not detected yet.
+- The default medium name model can miss a name that appears mid-sentence with little context (for example "Can Priya Ramesh sign on behalf of the company?"); the large model catches it. Install with `--large` if that matters more than disk space, and review masked files before sharing.
 - Scanned PDFs are read with local OCR (Apple Vision on macOS, about 99% character accuracy on 150–300 DPI scans; RapidOCR elsewhere, less accurate). The masked copy holds only the recognised text: page images are left out, because a picture of a name cannot be masked reliably. A blank or unreadable scan is refused. Images in other files are still removed.
 - Formatting inside a cell or run may be simplified where a placeholder replaced text that spanned several runs.
 - A placeholder the AI completely invents or rewrites beyond one character can't be restored. It is listed as "unknown".
