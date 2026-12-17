@@ -2,7 +2,8 @@
 # PII Masker - one-step install for macOS and Linux.
 #
 #   From a copy of the repo:   ./install.sh
-#   Without a copy:            curl -fsSL https://raw.githubusercontent.com/thamilselvan-v-1041/pii-masker/main/install.sh | bash
+#   Without a copy (installs into ./pii-masker under the current folder):
+#                              curl -fsSL https://raw.githubusercontent.com/thamilselvan-v-1041/pii-masker/main/install.sh | bash
 #
 # Options:
 #   --start       start the app when the install is done
@@ -15,7 +16,10 @@
 set -euo pipefail
 
 REPO_URL="https://github.com/thamilselvan-v-1041/pii-masker.git"
-INSTALL_DIR="${PII_MASKER_DIR:-$HOME/pii-masker}"
+# Install into a "pii-masker" folder inside the folder this is run from (override with PII_MASKER_DIR).
+START_DIR="$(pwd)"
+INSTALL_DIR="${PII_MASKER_DIR:-pii-masker}"
+case "$INSTALL_DIR" in /*) ;; *) INSTALL_DIR="$START_DIR/$INSTALL_DIR" ;; esac
 START=0; PLUGIN=1; MODEL="en_core_web_md"
 for arg in "$@"; do
   case "$arg" in
@@ -23,7 +27,7 @@ for arg in "$@"; do
     --no-plugin) PLUGIN=0 ;;
     --small) MODEL="en_core_web_sm" ;;
     --large) MODEL="en_core_web_lg" ;;
-    -h|--help) sed -n '2,14p' "$0" 2>/dev/null || true; exit 0 ;;
+    -h|--help) sed -n '2,15p' "$0" 2>/dev/null || true; exit 0 ;;
     *) echo "Unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -40,11 +44,11 @@ if [ -n "$SCRIPT_DIR" ] && [ -d "$SCRIPT_DIR/pii_masker" ]; then
   APP_DIR="$SCRIPT_DIR"
 elif [ -d "$INSTALL_DIR/pii_masker" ]; then
   APP_DIR="$INSTALL_DIR"
-  say "Updating the app in $APP_DIR"
+  say "Updating the app in ${APP_DIR#"$START_DIR"/}"
   git -C "$APP_DIR" pull --ff-only || echo "Could not update (local changes?). Using the copy as it is."
 else
   command -v git >/dev/null || fail "git is needed. Install git, then run this again."
-  say "Downloading PII Masker to $INSTALL_DIR"
+  say "Downloading PII Masker to ./${INSTALL_DIR#"$START_DIR"/}"
   git clone --depth 1 "$REPO_URL" "$INSTALL_DIR"
   APP_DIR="$INSTALL_DIR"
 fi
@@ -105,8 +109,16 @@ if [ "$PLUGIN" = 1 ]; then
   fi
 fi
 
-say "PII Masker is installed in $APP_DIR"
-echo "Start it any time with:  $APP_DIR/start.sh"
+# Show paths relative to the folder the installer was run from.
+if [ "$APP_DIR" = "$START_DIR" ]; then
+  WHERE="this folder"; RUN="./start.sh"
+elif [ "${APP_DIR#"$START_DIR"/}" != "$APP_DIR" ]; then
+  REL="${APP_DIR#"$START_DIR"/}"; WHERE="./$REL"; RUN="cd $REL && ./start.sh"
+else
+  WHERE="$APP_DIR"; RUN="cd \"$APP_DIR\" && ./start.sh"
+fi
+say "PII Masker is installed in $WHERE"
+echo "Start it any time with:  $RUN"
 echo "It opens at http://127.0.0.1:8765 and runs only on this computer."
 
 if [ "$START" = 1 ]; then

@@ -1,7 +1,8 @@
 # PII Masker - one-step install for Windows (PowerShell).
 #
 #   From a copy of the repo:   powershell -ExecutionPolicy Bypass -File install.ps1
-#   Without a copy:            irm https://raw.githubusercontent.com/thamilselvan-v-1041/pii-masker/main/install.ps1 | iex
+#   Without a copy (installs into .\pii-masker under the current folder):
+#                              irm https://raw.githubusercontent.com/thamilselvan-v-1041/pii-masker/main/install.ps1 | iex
 #
 # Options (file form only):  -Start  -NoPlugin  -Small  -Large
 #   default: medium name model (about 400 MB of memory); -Small about 150 MB; -Large about 750 MB
@@ -10,7 +11,10 @@ param([switch]$Start, [switch]$NoPlugin, [switch]$Small, [switch]$Large)
 $ErrorActionPreference = "Stop"
 
 $RepoUrl = "https://github.com/thamilselvan-v-1041/pii-masker.git"
-$InstallDir = if ($env:PII_MASKER_DIR) { $env:PII_MASKER_DIR } else { Join-Path $HOME "pii-masker" }
+# Install into a "pii-masker" folder inside the folder this is run from (override with PII_MASKER_DIR).
+$StartDir = (Get-Location).Path
+$InstallDir = if ($env:PII_MASKER_DIR) { $env:PII_MASKER_DIR } else { "pii-masker" }
+if (-not [System.IO.Path]::IsPathRooted($InstallDir)) { $InstallDir = Join-Path $StartDir $InstallDir }
 $Model = if ($Small) { "en_core_web_sm" } elseif ($Large) { "en_core_web_lg" } else { "en_core_web_md" }
 
 function Say($m) { Write-Host "`n==> $m" -ForegroundColor Cyan }
@@ -103,7 +107,8 @@ if (-not $NoPlugin) {
     }
 }
 
-Say "PII Masker is installed in $AppDir"
+$Rel = if ($AppDir -eq $StartDir) { "." } elseif ($AppDir.StartsWith($StartDir + [System.IO.Path]::DirectorySeparatorChar)) { "." + $AppDir.Substring($StartDir.Length) } else { $AppDir }
+Say "PII Masker is installed in $Rel"
 Write-Host "Start it any time by double-clicking start.bat in that folder."
 Write-Host "It opens at http://127.0.0.1:8765 and runs only on this computer."
 

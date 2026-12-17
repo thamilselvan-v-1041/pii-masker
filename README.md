@@ -20,7 +20,7 @@ Everything runs on your own computer: masking, the vault of real values, and unm
 
 See [Requirements](#requirements). The first install downloads a few hundred MB of packages and the name model; none of your files are uploaded.
 
-**macOS / Linux**, one command (installs to `~/pii-masker` and adds the Claude Code plugin):
+**macOS / Linux**, one command. Run it from the folder you want the app in; it creates a `pii-masker` folder there and adds the Claude Code plugin:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/thamilselvan-v-1041/pii-masker/main/install.sh | bash
 ```
@@ -34,9 +34,9 @@ Already cloned the repo? Run `./install.sh` (or `install.ps1` on Windows) inside
 
 New computer with nothing installed? Follow [Install on a new computer](#install-on-a-new-computer-step-by-step).
 
-Then start the app whenever you want to use it, and keep its window open:
+Then start the app whenever you want to use it, from the folder you installed in, and keep its window open:
 ```bash
-~/pii-masker/start.sh
+cd pii-masker && ./start.sh
 ```
 On Windows, double-click `start.bat` in the `pii-masker` folder. The app opens at http://127.0.0.1:8765.
 
@@ -85,10 +85,10 @@ These steps start from a computer with nothing installed. Skip any step whose to
    ```bash
    curl -fsSL https://raw.githubusercontent.com/thamilselvan-v-1041/pii-masker/main/install.sh | bash
    ```
-   It ends with "PII Masker is installed in /Users/<you>/pii-masker".
+   It ends with "PII Masker is installed in ./pii-masker". To install somewhere else, `cd` to that folder first.
 8. **Start the app**, and leave this Terminal window open:
    ```bash
-   ~/pii-masker/start.sh
+   cd pii-masker && ./start.sh
    ```
    Your browser opens http://127.0.0.1:8765.
 9. **Use it**: open a **new** Terminal window, go to your work folder, run `claude` and ask about a customer file. Claude only ever sees the masked copy.
@@ -106,14 +106,14 @@ These steps start from a computer with nothing installed. Skip any step whose to
    ```powershell
    irm https://raw.githubusercontent.com/thamilselvan-v-1041/pii-masker/main/install.ps1 | iex
    ```
-6. **Start the app**: double-click `start.bat` in `C:\Users\<you>\pii-masker`, and keep that window open.
+6. **Start the app**: double-click `start.bat` in the `pii-masker` folder the installer created, and keep that window open.
 7. **Use it**: run `claude` in another PowerShell window and work as usual.
 
 The Windows installer has not yet been tested on a real Windows machine. If a step fails, please open an issue with the error.
 
 ### Every day after that
 
-1. Start the app: `~/pii-masker/start.sh` on macOS, or double-click `start.bat` on Windows.
+1. Start the app: `./start.sh` inside the `pii-masker` folder on macOS, or double-click `start.bat` there on Windows.
 2. Use Claude Code.
 3. When you are done, press **Ctrl+C** in the app window. Do not use Ctrl+Z: it only pauses the app, and the plugin then cannot mask anything.
 
