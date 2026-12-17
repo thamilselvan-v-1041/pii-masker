@@ -43,7 +43,7 @@ The icon is filled while the server runs and an outline when it is stopped.
 | Menu item | What it does |
 |---|---|
 | Start / Stop PII Masker server | Starts or stops the server in the background |
-| Open PII Masker | Opens the web page (http://127.0.0.1:8765, or the next free port if 8765 is busy) |
+| Open PII Masker | Opens the PII Masker web page in your browser |
 | Add / Remove Claude plugin | Adds or removes the plugin in Claude Code (or **Install Claude Code…** when it is missing) |
 | Logs → Server log / Install log | Live view of `app.log` / `install.log`, with **Show in folder** and **Clear** |
 | Update… | Reinstalls the bundled version; your data is kept |
