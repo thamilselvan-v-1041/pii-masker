@@ -12,3 +12,4 @@ inbox/
 samples/abcdground_truth.txt
 samples/masked_test_manual_files/
 samples/ground_truth.json
+.env

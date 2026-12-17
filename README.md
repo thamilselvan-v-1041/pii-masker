@@ -8,23 +8,37 @@ Mask customer PII before giving files to Claude or ChatGPT, then restore the rea
 
 Everything runs on your own computer: masking, the vault of real values, and unmasking. Claude only ever receives the masked copy.
 
-You need Python 3.10 or newer. The first install downloads Python packages and the name-detection model (about 500 MB); none of your files are uploaded.
+You need Python 3.10 or newer and git. The first install downloads Python packages and the name-detection model (about 500 MB); none of your files are uploaded.
 
-1. Get the app and start it:
-   ```bash
-   git clone https://github.com/thamilselvan-v-1041/pii-masker.git && cd pii-masker
-   ```
-   Then follow **Run** below.
-2. Add the Claude Code plugin (in Claude Code):
-   ```
-   /plugin marketplace add thamilselvan-v-1041/pii-masker
-   /plugin install pii-masker@pii-masker
-   ```
-3. Ask Claude about a customer file as usual. The plugin masks it before Claude reads it and unmasks Claude's result on your computer. Details: [claude-plugin/README.md](claude-plugin/README.md).
+**macOS / Linux**, one command (installs to `~/pii-masker` and adds the Claude Code plugin):
+```bash
+curl -fsSL https://raw.githubusercontent.com/thamilselvan-v-1041/pii-masker/main/install.sh | bash
+```
+
+**Windows** (PowerShell):
+```powershell
+irm https://raw.githubusercontent.com/thamilselvan-v-1041/pii-masker/main/install.ps1 | iex
+```
+
+Already cloned the repo? Run `./install.sh` (or `install.ps1` on Windows) inside it. Options: `--start` to start the app afterwards, `--no-plugin` to skip the Claude Code plugin, `--small` for the lighter name model (in PowerShell: `-Start`, `-NoPlugin`, `-Small`). Running it again is safe: it updates the app and skips what is already installed.
+
+Then start the app whenever you want to use it, and keep its window open:
+```bash
+~/pii-masker/start.sh
+```
+On Windows, double-click `start.bat` in the `pii-masker` folder. The app opens at http://127.0.0.1:8765.
+
+Ask Claude about a customer file as usual. The plugin masks it before Claude reads it and unmasks Claude's result on your computer. If the app is not running, the plugin refuses to mask and Claude gets nothing. Details: [claude-plugin/README.md](claude-plugin/README.md).
+
+If Claude Code was not installed yet when you ran the installer, add the plugin in Claude Code:
+```
+/plugin marketplace add thamilselvan-v-1041/pii-masker
+/plugin install pii-masker@pii-masker
+```
 
 Scanned PDFs: on macOS, text is read with Apple Vision (about 99% accurate). On Windows and Linux, RapidOCR is used, which is less accurate on scans.
 
-## Run
+## Run (manual setup)
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && .venv/bin/python -m spacy download en_core_web_lg

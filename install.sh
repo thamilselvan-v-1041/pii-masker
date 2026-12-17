@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# PII Masker - one-step install for macOS and Linux.
+#
+#   From a copy of the repo:   ./install.sh
+#   Without a copy:            curl -fsSL https://raw.githubusercontent.com/thamilselvan-v-1041/pii-masker/main/install.sh | bash
+#
+# Options:
+#   --start       start the app when the install is done
+#   --no-plugin   do not add the Claude Code plugin
+#   --small       use the small name model (about 150 MB less memory, weaker name detection)
+#
+# Everything is installed on this computer only. No files of yours are uploaded.
+set -euo pipefail
+
+REPO_URL="https://github.com/thamilselvan-v-1041/pii-masker.git"
+INSTALL_DIR="${PII_MASKER_DIR:-$HOME/pii-masker}"
+START=0; PLUGIN=1; MODEL="en_core_web_lg"
+for arg in "$@"; do
+  case "$arg" in
+    --start) START=1 ;;
+    --no-plugin) PLUGIN=0 ;;
+    --small) MODEL="en_core_web_sm" ;;
+    -h|--help) sed -n '2,12p' "$0" 2>/dev/null || true; exit 0 ;;
+    *) echo "Unknown option: $arg" >&2; exit 2 ;;
+  esac
+done
+
+say()  { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
+fail() { printf '\n\033[31mError: %s\033[0m\n' "$*" >&2; exit 1; }
+
+# 1. Find the app folder: the folder this script is in, or clone it.
+SCRIPT_DIR=""
+if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
+  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
+if [ -n "$SCRIPT_DIR" ] && [ -d "$SCRIPT_DIR/pii_masker" ]; then
+  APP_DIR="$SCRIPT_DIR"
+elif [ -d "$INSTALL_DIR/pii_masker" ]; then
+  APP_DIR="$INSTALL_DIR"
+  say "Updating the app in $APP_DIR"
+  git -C "$APP_DIR" pull --ff-only || echo "Could not update (local changes?). Using the copy as it is."
+else
+  command -v git >/dev/null || fail "git is needed. Install git, then run this again."
+  say "Downloading PII Masker to $INSTALL_DIR"
+  git clone --depth 1 "$REPO_URL" "$INSTALL_DIR"
+  APP_DIR="$INSTALL_DIR"
+fi
+cd "$APP_DIR"
+
+# 2. Find Python 3.10 or newer.
+PY=""
+for cand in python3.14 python3.13 python3.12 python3.11 python3.10 python3 python; do
+  if command -v "$cand" >/dev/null 2>&1 && "$cand" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
+    PY="$(command -v "$cand")"; break
+  fi
+done
+[ -n "$PY" ] || fail "Python 3.10 or newer is needed. Get it from https://www.python.org/downloads/ and run this again."
+echo "Using $("$PY" --version) at $PY"
+
+# 3. Private Python environment with the app's packages.
+if [ ! -x .venv/bin/python ]; then
+  say "Creating the app's Python environment (.venv)"
+  "$PY" -m venv .venv || fail "Could not create .venv. On Debian/Ubuntu run: sudo apt install python3-venv"
+fi
+say "Installing packages (the first time takes a few minutes)"
+.venv/bin/python -m pip install --quiet --upgrade pip
+.venv/bin/python -m pip install --quiet -r requirements.txt
+
+# 4. Name-detection model (only downloaded once).
+if .venv/bin/python -c "import $MODEL" 2>/dev/null; then
+  echo "Name model $MODEL is already installed."
+else
+  say "Downloading the name-detection model $MODEL"
+  .venv/bin/python -m spacy download "$MODEL"
+fi
+if [ "$MODEL" = "en_core_web_sm" ]; then
+  grep -qs PII_MASKER_NER_MODEL .env 2>/dev/null || echo "PII_MASKER_NER_MODEL=en_core_web_sm" >> .env
+fi
+
+# 5. The start script that comes with the app.
+chmod +x start.sh
+
+# 6. Claude Code plugin (optional).
+if [ "$PLUGIN" = 1 ]; then
+  if command -v claude >/dev/null 2>&1; then
+    if claude plugin list 2>/dev/null | grep -q 'pii-masker@'; then
+      echo "Claude Code plugin pii-masker is already installed."
+    else
+      say "Adding the Claude Code plugin"
+      claude plugin marketplace add thamilselvan-v-1041/pii-masker || true
+      claude plugin install pii-masker@pii-masker || echo "Plugin not installed. In Claude Code run: /plugin install pii-masker@pii-masker"
+    fi
+  else
+    echo "Claude Code was not found, so the plugin was skipped. After installing Claude Code, run in it:"
+    echo "  /plugin marketplace add thamilselvan-v-1041/pii-masker"
+    echo "  /plugin install pii-masker@pii-masker"
+  fi
+fi
+
+say "PII Masker is installed in $APP_DIR"
+echo "Start it any time with:  $APP_DIR/start.sh"
+echo "It opens at http://127.0.0.1:8765 and runs only on this computer."
+
+if [ "$START" = 1 ]; then
+  exec ./start.sh
+fi

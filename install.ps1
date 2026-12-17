@@ -1,0 +1,101 @@
+# PII Masker - one-step install for Windows (PowerShell).
+#
+#   From a copy of the repo:   powershell -ExecutionPolicy Bypass -File install.ps1
+#   Without a copy:            irm https://raw.githubusercontent.com/thamilselvan-v-1041/pii-masker/main/install.ps1 | iex
+#
+# Options (file form only):  -Start  -NoPlugin  -Small
+# Everything is installed on this computer only. No files of yours are uploaded.
+param([switch]$Start, [switch]$NoPlugin, [switch]$Small)
+$ErrorActionPreference = "Stop"
+
+$RepoUrl = "https://github.com/thamilselvan-v-1041/pii-masker.git"
+$InstallDir = if ($env:PII_MASKER_DIR) { $env:PII_MASKER_DIR } else { Join-Path $HOME "pii-masker" }
+$Model = if ($Small) { "en_core_web_sm" } else { "en_core_web_lg" }
+
+function Say($m) { Write-Host "`n==> $m" -ForegroundColor Cyan }
+function Fail($m) { Write-Host "`nError: $m" -ForegroundColor Red; exit 1 }
+
+# 1. Find the app folder: the folder this script is in, or clone it.
+if ($PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot "pii_masker"))) {
+    $AppDir = $PSScriptRoot
+} elseif (Test-Path (Join-Path $InstallDir "pii_masker")) {
+    $AppDir = $InstallDir
+    Say "Updating the app in $AppDir"
+    git -C $AppDir pull --ff-only
+    if ($LASTEXITCODE -ne 0) { Write-Host "Could not update (local changes?). Using the copy as it is." }
+} else {
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Fail "git is needed. Install it from https://git-scm.com and run this again." }
+    Say "Downloading PII Masker to $InstallDir"
+    git clone --depth 1 $RepoUrl $InstallDir
+    if ($LASTEXITCODE -ne 0) { Fail "Download failed." }
+    $AppDir = $InstallDir
+}
+Set-Location $AppDir
+
+# 2. Find Python 3.10 or newer.
+$Py = $null; $PyArgs = @()
+$Check = "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)"
+$Candidates = @(
+    @{ Exe = "py"; Args = @("-3") },
+    @{ Exe = "python"; Args = @() },
+    @{ Exe = "python3"; Args = @() }
+)
+foreach ($c in $Candidates) {
+    if (Get-Command $c.Exe -ErrorAction SilentlyContinue) {
+        $a = $c.Args + @("-c", $Check)
+        & $c.Exe @a 2>$null
+        if ($LASTEXITCODE -eq 0) { $Py = $c.Exe; $PyArgs = $c.Args; break }
+    }
+}
+if (-not $Py) { Fail "Python 3.10 or newer is needed. Get it from https://www.python.org/downloads/ (tick 'Add python.exe to PATH') and run this again." }
+
+# 3. Private Python environment with the app's packages.
+$VPy = Join-Path $AppDir ".venv\Scripts\python.exe"
+if (-not (Test-Path $VPy)) {
+    Say "Creating the app's Python environment (.venv)"
+    $a = $PyArgs + @("-m", "venv", ".venv")
+    & $Py @a
+    if ($LASTEXITCODE -ne 0) { Fail "Could not create .venv." }
+}
+Say "Installing packages (the first time takes a few minutes)"
+& $VPy -m pip install --quiet --upgrade pip
+& $VPy -m pip install --quiet -r requirements.txt
+if ($LASTEXITCODE -ne 0) { Fail "Package install failed." }
+
+# 4. Name-detection model (only downloaded once).
+& $VPy -c "import $Model" 2>$null
+if ($LASTEXITCODE -eq 0) {
+    Write-Host "Name model $Model is already installed."
+} else {
+    Say "Downloading the name-detection model $Model"
+    & $VPy -m spacy download $Model
+    if ($LASTEXITCODE -ne 0) { Fail "Model download failed." }
+}
+if ($Small -and -not (Select-String -Path .env -Pattern PII_MASKER_NER_MODEL -Quiet -ErrorAction SilentlyContinue)) {
+    Add-Content .env "PII_MASKER_NER_MODEL=en_core_web_sm"
+}
+
+# 5. Claude Code plugin (optional).
+if (-not $NoPlugin) {
+    if (Get-Command claude -ErrorAction SilentlyContinue) {
+        $list = (claude plugin list 2>$null) -join "`n"
+        if ($list -match "pii-masker@") {
+            Write-Host "Claude Code plugin pii-masker is already installed."
+        } else {
+            Say "Adding the Claude Code plugin"
+            claude plugin marketplace add thamilselvan-v-1041/pii-masker
+            claude plugin install pii-masker@pii-masker
+            if ($LASTEXITCODE -ne 0) { Write-Host "Plugin not installed. In Claude Code run: /plugin install pii-masker@pii-masker" }
+        }
+    } else {
+        Write-Host "Claude Code was not found, so the plugin was skipped. After installing Claude Code, run in it:"
+        Write-Host "  /plugin marketplace add thamilselvan-v-1041/pii-masker"
+        Write-Host "  /plugin install pii-masker@pii-masker"
+    }
+}
+
+Say "PII Masker is installed in $AppDir"
+Write-Host "Start it any time by double-clicking start.bat in that folder."
+Write-Host "It opens at http://127.0.0.1:8765 and runs only on this computer."
+
+if ($Start) { & (Join-Path $AppDir "start.bat") }
