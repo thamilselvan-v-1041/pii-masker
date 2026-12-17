@@ -22,6 +22,8 @@ irm https://raw.githubusercontent.com/thamilselvan-v-1041/pii-masker/main/instal
 
 Already cloned the repo? Run `./install.sh` (or `install.ps1` on Windows) inside it. Options: `--start` to start the app afterwards, `--no-plugin` to skip the Claude Code plugin, `--small` for the lighter name model (in PowerShell: `-Start`, `-NoPlugin`, `-Small`). Running it again is safe: it updates the app and skips what is already installed.
 
+New computer with nothing installed? Follow [Install on a new computer](#install-on-a-new-computer-step-by-step).
+
 Then start the app whenever you want to use it, and keep its window open:
 ```bash
 ~/pii-masker/start.sh
@@ -39,6 +41,83 @@ If Claude Code was not installed yet when you ran the installer, add the plugin 
 **Claude desktop / claude.ai plugin upload:** download [pii-masker-plugin.zip](https://github.com/thamilselvan-v-1041/pii-masker/raw/main/releases/pii-masker-plugin.zip) and upload it under Plugins → Upload a plugin (maintainers: rebuild it with `tools/build_plugin_zip.sh` after changing the plugin). The app above must still be installed and running on the same computer; where Claude cannot run commands on your computer (cloud or sandboxed sessions) the plugin refuses to mask, so Claude gets nothing.
 
 Scanned PDFs: on macOS, text is read with Apple Vision (about 99% accurate). On Windows and Linux, RapidOCR is used, which is less accurate on scans.
+
+## Install on a new computer (step by step)
+
+These steps start from a computer with nothing installed. Skip any step whose tool you already have.
+
+You need: about 2 GB of free disk space, 8 GB of memory, and internet for the first install only (no files of yours are uploaded).
+
+### macOS
+
+1. **Open Terminal** (Cmd+Space, type "Terminal", press Enter).
+2. **Install git**. Skip this if `git --version` already shows a version.
+   ```bash
+   xcode-select --install
+   ```
+   Click **Install** in the window that appears and wait for it to finish.
+3. **Install Homebrew**, if it is not installed yet:
+   ```bash
+   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+   ```
+   When it finishes, run the two `eval ...` lines it prints under "Next steps".
+4. **Install Python**:
+   ```bash
+   brew install python
+   ```
+5. **Install Claude Code**:
+   ```bash
+   curl -fsSL https://claude.ai/install.sh | bash
+   ```
+6. **Sign in to Claude Code once**: run `claude`, sign in in the browser, then type `/exit`.
+   ```bash
+   claude
+   ```
+7. **Install PII Masker and its Claude Code plugin** (about 2 minutes):
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/thamilselvan-v-1041/pii-masker/main/install.sh | bash
+   ```
+   It ends with "PII Masker is installed in /Users/<you>/pii-masker".
+8. **Start the app**, and leave this Terminal window open:
+   ```bash
+   ~/pii-masker/start.sh
+   ```
+   Your browser opens http://127.0.0.1:8765.
+9. **Use it**: open a **new** Terminal window, go to your work folder, run `claude` and ask about a customer file. Claude only ever sees the masked copy.
+
+### Windows
+
+1. **Install Python** from https://www.python.org/downloads/. On the first screen, tick **Add python.exe to PATH**, then click **Install Now**.
+2. **Install git** from https://git-scm.com/download/win. The default options are fine.
+3. **Open PowerShell** from the Start menu and install Claude Code:
+   ```powershell
+   irm https://claude.ai/install.ps1 | iex
+   ```
+4. **Sign in to Claude Code once**: run `claude`, sign in, then type `/exit`.
+5. **Close PowerShell, open a new window** (so it finds the new programs), and install PII Masker and its plugin:
+   ```powershell
+   irm https://raw.githubusercontent.com/thamilselvan-v-1041/pii-masker/main/install.ps1 | iex
+   ```
+6. **Start the app**: double-click `start.bat` in `C:\Users\<you>\pii-masker`, and keep that window open.
+7. **Use it**: run `claude` in another PowerShell window and work as usual.
+
+The Windows installer has not yet been tested on a real Windows machine. If a step fails, please open an issue with the error.
+
+### Every day after that
+
+1. Start the app: `~/pii-masker/start.sh` on macOS, or double-click `start.bat` on Windows.
+2. Use Claude Code.
+3. When you are done, press **Ctrl+C** in the app window. Do not use Ctrl+Z: it only pauses the app, and the plugin then cannot mask anything.
+
+### Updating
+
+Run the same install command again (step 7 on macOS, step 5 on Windows). It updates the app and skips what is already installed. Your vault and data are kept.
+
+### Good to know
+
+- **Each computer has its own vault.** Files masked on one computer can be unmasked only on that same computer.
+- **If the app is not running**, the plugin refuses to mask and Claude gets nothing, so real data never slips through.
+- **Scanned PDFs**: macOS reads them with Apple Vision (very accurate); Windows and Linux use RapidOCR, which is weaker on scans.
 
 ## Run (manual setup)
 
