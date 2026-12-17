@@ -36,7 +36,7 @@ If Claude Code was not installed yet when you ran the installer, add the plugin 
 /plugin install pii-masker@pii-masker
 ```
 
-**Claude desktop / claude.ai plugin upload:** download [pii-masker-plugin.zip](https://github.com/thamilselvan-v-1041/pii-masker/releases/latest/download/pii-masker-plugin.zip) and upload it under Plugins → Upload a plugin. The app above must still be installed and running on the same computer; where Claude cannot run commands on your computer (cloud or sandboxed sessions) the plugin refuses to mask, so Claude gets nothing.
+**Claude desktop / claude.ai plugin upload:** download [pii-masker-plugin.zip](https://github.com/thamilselvan-v-1041/pii-masker/raw/main/releases/pii-masker-plugin.zip) and upload it under Plugins → Upload a plugin (maintainers: rebuild it with `tools/build_plugin_zip.sh` after changing the plugin). The app above must still be installed and running on the same computer; where Claude cannot run commands on your computer (cloud or sandboxed sessions) the plugin refuses to mask, so Claude gets nothing.
 
 Scanned PDFs: on macOS, text is read with Apple Vision (about 99% accurate). On Windows and Linux, RapidOCR is used, which is less accurate on scans.
 
