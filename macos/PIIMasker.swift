@@ -1,0 +1,609 @@
+// PII Masker for macOS: menu bar app + installer window.
+// The app ships the PII Masker source in Contents/Resources/app and runs the repo's own scripts
+// (install.sh --step, start.sh, stop.sh, plugin.sh, uninstall.sh) in the folder the user picks.
+// Build: macos/build_dmg.sh
+
+import AppKit
+
+let showMenuNote = Notification.Name("io.github.thamilselvan-v-1041.pii-masker.show-menu")
+
+// MARK: - Shell helpers
+
+let extraPath = ["\(NSHomeDirectory())/.local/bin", "\(NSHomeDirectory())/.claude/local", "/opt/homebrew/bin", "/usr/local/bin"]
+
+func shellEnvironment() -> [String: String] {
+    var env = ProcessInfo.processInfo.environment
+    env["PATH"] = ((env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":").map(String.init) + extraPath).joined(separator: ":")
+    return env
+}
+
+/// Runs a bash script in `dir`, streaming its output (colour codes removed); returns the exit code.
+@discardableResult
+func run(_ script: String, _ args: [String] = [], in dir: URL?, output: ((String) -> Void)? = nil) -> Int32 {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/bin/bash")
+    p.arguments = [script] + args
+    if let dir { p.currentDirectoryURL = dir }
+    p.environment = shellEnvironment()
+    let pipe = Pipe()
+    p.standardOutput = pipe
+    p.standardError = pipe
+    pipe.fileHandleForReading.readabilityHandler = { h in
+        let d = h.availableData
+        if !d.isEmpty, let s = String(data: d, encoding: .utf8) {
+            output?(s.replacingOccurrences(of: "\u{1B}\\[[0-9;]*m", with: "", options: .regularExpression))
+        }
+    }
+    do { try p.run() } catch { output?("Could not run \(script): \(error)\n"); return 127 }
+    p.waitUntilExit()
+    pipe.fileHandleForReading.readabilityHandler = nil
+    return p.terminationStatus
+}
+
+func isRunning(port: Int = 8765) -> Bool {
+    guard let url = URL(string: "http://127.0.0.1:\(port)/") else { return false }
+    var req = URLRequest(url: url); req.timeoutInterval = 0.6
+    let sem = DispatchSemaphore(value: 0)
+    var ok = false
+    URLSession.shared.dataTask(with: req) { _, resp, _ in
+        ok = (resp as? HTTPURLResponse) != nil; sem.signal()
+    }.resume()
+    _ = sem.wait(timeout: .now() + 1)
+    return ok
+}
+
+// MARK: - Install folder
+
+enum Install {
+    static let key = "installDir"
+    static var dir: URL? {
+        get {
+            guard let p = UserDefaults.standard.string(forKey: key) else { return nil }
+            let u = URL(fileURLWithPath: p)
+            return FileManager.default.fileExists(atPath: u.appendingPathComponent("install.sh").path) ? u : nil
+        }
+        set { UserDefaults.standard.set(newValue?.path, forKey: key) }
+    }
+    static var isInstalled: Bool {
+        guard let d = dir else { return false }
+        return FileManager.default.isExecutableFile(atPath: d.appendingPathComponent(".venv/bin/python").path)
+    }
+    static var bundledSource: URL { Bundle.main.resourceURL!.appendingPathComponent("app") }
+    /// A git working copy (a developer's clone) is never used as the install folder: uninstall would delete it.
+    static func isGitCheckout(_ u: URL) -> Bool {
+        FileManager.default.fileExists(atPath: u.appendingPathComponent(".git").path)
+    }
+}
+
+/// Starts the server in the background (output in app.log in the install folder).
+func startApp(openBrowser: Bool) {
+    guard let d = Install.dir else { return }
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/bin/bash")
+    p.arguments = ["./start.sh", "--no-browser"]
+    p.currentDirectoryURL = d
+    p.environment = shellEnvironment()
+    let log = d.appendingPathComponent("app.log")
+    FileManager.default.createFile(atPath: log.path, contents: nil)
+    if let h = try? FileHandle(forWritingTo: log) { p.standardOutput = h; p.standardError = h }
+    try? p.run()
+    if openBrowser {
+        DispatchQueue.global().async {
+            for _ in 0..<40 where !isRunning() { Thread.sleep(forTimeInterval: 0.5) }
+            if isRunning() { DispatchQueue.main.async { NSWorkspace.shared.open(URL(string: "http://127.0.0.1:8765/")!) } }
+        }
+    }
+}
+
+// MARK: - Installer window
+
+/// Install only: choose a folder, then one progress bar with one status line.
+/// The full script output goes to install.log (menu bar: Logs → Install log).
+final class InstallerWindow: NSWindowController {
+    var parent: URL = URL(fileURLWithPath: NSHomeDirectory())
+    let status = NSTextField(wrappingLabelWithString: "")
+    let progress = NSProgressIndicator()
+    let folderLabel = NSTextField(labelWithString: "")
+    let changeButton = NSButton(title: "Change…", target: nil, action: nil)
+    let installButton = NSButton(title: "Install", target: nil, action: nil)
+    let closeButton = NSButton(title: "Cancel", target: nil, action: nil)
+    let logButton = NSButton(title: "", target: nil, action: nil)    // disclosure arrow next to an error
+    let logView = NSTextView()
+    let logScroll = NSScrollView()
+    var statusRow = NSStackView()
+    var folderRow = NSStackView()
+    var output = ""             // everything the scripts printed in this run
+    var notes: [String] = []    // non-fatal problems to mention at the end
+    var onDone: (() -> Void)?
+    let total = 6.0
+
+    convenience init() {
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 220),
+                         styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        w.title = Install.isInstalled ? "Update PII Masker" : "Install PII Masker"
+        self.init(window: w)
+        if let d = Install.dir { parent = d.deletingLastPathComponent() }
+        build()
+    }
+
+    var target: URL { Install.dir ?? parent.appendingPathComponent("pii-masker") }
+    var shortTarget: String { target.path.replacingOccurrences(of: NSHomeDirectory(), with: "~") }
+
+    func build() {
+        let title = NSTextField(labelWithString: "PII Masker")
+        title.font = .systemFont(ofSize: 20, weight: .semibold)
+        status.stringValue = "Masks personal data on this Mac before Claude sees it. Everything installs and runs only on this computer."
+        status.textColor = .secondaryLabelColor
+
+        folderLabel.lineBreakMode = .byTruncatingMiddle
+        changeButton.target = self; changeButton.action = #selector(changeFolder)
+        changeButton.isHidden = Install.dir != nil
+        folderRow = NSStackView(views: [NSTextField(labelWithString: "Install in:"), folderLabel, changeButton])
+        folderRow.spacing = 6
+        folderLabel.stringValue = shortTarget
+
+        progress.isIndeterminate = false; progress.minValue = 0; progress.maxValue = total
+        progress.isHidden = true
+
+        installButton.target = self; installButton.action = #selector(install); installButton.keyEquivalent = "\r"
+        installButton.title = Install.isInstalled ? "Update" : "Install"
+        closeButton.target = self; closeButton.action = #selector(closeWindow)
+
+        // Error details: a right-pointing arrow beside the message expands the full install.log below it.
+        logButton.bezelStyle = .disclosure; logButton.setButtonType(.pushOnPushOff); logButton.state = .off
+        logButton.target = self; logButton.action = #selector(toggleDetails)
+        logButton.toolTip = "Show the full install log"
+        logButton.isHidden = true
+        statusRow = NSStackView(views: [status, logButton]); statusRow.alignment = .top; statusRow.spacing = 6
+        logView.isEditable = false
+        logView.font = .monospacedSystemFont(ofSize: 10, weight: .regular)
+        logView.autoresizingMask = [.width]
+        logScroll.documentView = logView; logScroll.hasVerticalScroller = true; logScroll.borderType = .bezelBorder
+        logScroll.heightAnchor.constraint(equalToConstant: 220).isActive = true
+        logScroll.isHidden = true
+        let buttons = NSStackView(views: [NSView(), closeButton, installButton])
+
+        let root = NSStackView(views: [title, statusRow, logScroll, folderRow, progress, buttons])
+        root.orientation = .vertical; root.alignment = .leading; root.spacing = 14
+        root.edgeInsets = NSEdgeInsets(top: 20, left: 24, bottom: 20, right: 24)
+        [statusRow, logScroll, folderRow, progress, buttons].forEach { $0.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -48).isActive = true }
+        window?.contentView = root
+        fit()
+        window?.center()
+    }
+
+    func fit() {
+        guard let root = window?.contentView else { return }
+        root.layoutSubtreeIfNeeded()
+        window?.setContentSize(NSSize(width: 480, height: root.fittingSize.height))
+    }
+
+    /// Shows "Step n of 6: text" and moves the bar (call from any thread).
+    func show(_ n: Int, _ text: String) {
+        DispatchQueue.main.async {
+            self.progress.doubleValue = Double(n - 1)
+            self.status.textColor = .labelColor
+            self.status.stringValue = "Step \(n) of \(Int(self.total)): \(text)"
+        }
+    }
+
+    @objc func changeFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.canCreateDirectories = true
+        panel.message = "Choose where to install. A folder named pii-masker is created there."
+        panel.directoryURL = parent
+        if panel.runModal() == .OK, let u = panel.url { parent = u; folderLabel.stringValue = shortTarget }
+    }
+
+    @objc func closeWindow() { window?.close() }
+
+    /// Expands or collapses the full install.log, opened scrolled to its latest line.
+    @objc func toggleDetails() {
+        let open = logButton.state == .on
+        if open {
+            let text = (try? String(contentsOf: target.appendingPathComponent("install.log"), encoding: .utf8)) ?? output
+            logView.string = text.isEmpty ? "No log was written." : text
+        }
+        logScroll.isHidden = !open
+        logButton.toolTip = open ? "Hide the install log" : "Show the full install log"
+        fit()
+        // After the window has resized, jump to the newest line.
+        if open { DispatchQueue.main.async { self.logView.scrollRangeToVisible(NSRange(location: self.logView.string.utf16.count, length: 0)) } }
+    }
+
+    @objc func install() {
+        installButton.isEnabled = false; closeButton.isEnabled = false
+        folderRow.isHidden = true; logButton.isHidden = true; logButton.state = .off; logScroll.isHidden = true
+        progress.isHidden = false; progress.doubleValue = 0
+        output = ""; notes = []
+        fit()
+        let dir = target
+        DispatchQueue.global(qos: .userInitiated).async { self.runSteps(dir) }
+    }
+
+    /// Asks on the main thread; returns true for the first button.
+    func ask(_ text: String, _ info: String, _ yes: String, _ no: String) -> Bool {
+        var answer = false
+        DispatchQueue.main.sync {
+            let a = NSAlert(); a.messageText = text; a.informativeText = info
+            a.addButton(withTitle: yes); a.addButton(withTitle: no)
+            answer = a.runModal() == .alertFirstButtonReturn
+        }
+        return answer
+    }
+
+    /// Runs one install.sh step; returns its exit code and the script's own error line, if any.
+    func script(_ name: String, in dir: URL) -> (Int32, String?) {
+        var text = ""
+        let rc = run("./install.sh", ["--step", name], in: dir) { text += $0 }
+        output += "\n== \(name)\n" + text
+        let err = text.split(separator: "\n").last { $0.hasPrefix("Error:") }
+            .map { $0.replacingOccurrences(of: "Error: ", with: "") }
+        return (rc, err)
+    }
+
+    func runSteps(_ dir: URL) {
+        // 1. Copy the bundled app files (keeps data/, .venv and settings of an earlier install).
+        show(1, "Copying PII Masker to \(shortTarget)…")
+        if Install.isGitCheckout(dir) {
+            return finish("\(shortTarget) is a git working copy. Choose another folder so uninstalling never deletes it.")
+        }
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let copy = Process()
+            copy.executableURL = URL(fileURLWithPath: "/usr/bin/rsync")
+            copy.arguments = ["-a", Install.bundledSource.path + "/", dir.path + "/"]
+            try copy.run(); copy.waitUntilExit()
+            if copy.terminationStatus != 0 { throw NSError(domain: "copy", code: Int(copy.terminationStatus)) }
+        } catch {
+            return finish("Could not copy PII Masker into \(shortTarget). Choose a folder you can write to, then try again.\n(\(error.localizedDescription))")
+        }
+        Install.dir = dir
+
+        // 2–4. Python, packages, name model.
+        let steps: [(String, String, String)] = [
+            ("python", "Checking Python…",
+             "Python 3.10 or newer is needed and could not be set up. Install it from python.org, then try again."),
+            ("packages", "Installing packages (the first time takes a few minutes)…",
+             "Could not install the Python packages PII Masker needs. Check your internet connection, then try again."),
+            ("model", "Downloading the name-detection model…",
+             "Could not download the name-detection model. Check your internet connection, then try again."),
+        ]
+        for (i, (name, text, help)) in steps.enumerated() {
+            show(i + 2, text)
+            let (rc, err) = script(name, in: dir)
+            if rc != 0 { return finish(help + (err.map { "\n(\($0))" } ?? "")) }
+        }
+
+        // 5. Claude Code: offer to install it when missing.
+        show(5, "Checking Claude Code…")
+        var haveClaude = run("./plugin.sh", ["status"], in: dir) != 3
+        if !haveClaude {
+            if ask("Claude Code is not installed",
+                   "PII Masker masks files for Claude Code through its plugin. Install Claude Code now? It is downloaded from claude.ai. You can also skip this and add it later from the menu bar icon.",
+                   "Install Claude Code", "Skip") {
+                show(5, "Installing Claude Code…")
+                let (rc, err) = script("claude", in: dir)
+                haveClaude = rc == 0
+                if !haveClaude { notes.append("Claude Code could not be installed\(err.map { " (\($0))" } ?? ""). Install it from claude.com/claude-code.") }
+            } else {
+                notes.append("Claude Code was skipped. Install it from claude.com/claude-code, then use Add Claude plugin in the menu bar.")
+            }
+        }
+
+        // 6. Plugin.
+        if haveClaude {
+            show(6, "Adding the PII Masker plugin to Claude Code…")
+            if script("plugin", in: dir).0 != 0 { notes.append("The Claude plugin was not added. Use Add Claude plugin in the menu bar to try again.") }
+        }
+        finish(nil)
+    }
+
+    /// Shows the result: success (with any notes) or the error message.
+    func finish(_ error: String?) {
+        let log = "PII Masker install, \(Date())\n" + output + (error.map { "\nError: \($0)\n" } ?? "\nInstalled.\n")
+        try? log.write(to: target.appendingPathComponent("install.log"), atomically: true, encoding: .utf8)
+        DispatchQueue.main.async {
+            self.closeButton.title = "Close"; self.closeButton.isEnabled = true
+            self.logButton.isHidden = error == nil
+            if let error {
+                self.status.textColor = .systemRed
+                self.status.stringValue = "Install stopped: " + error
+                self.installButton.title = "Try again"; self.installButton.isEnabled = true
+                self.folderRow.isHidden = Install.dir != nil && !Install.isGitCheckout(self.target)
+                self.changeButton.isHidden = false
+            } else {
+                self.progress.doubleValue = self.total
+                self.status.textColor = .labelColor
+                self.status.stringValue = "PII Masker is installed. Start the server from the shield icon in the menu bar."
+                    + (self.notes.isEmpty ? "" : "\n\n" + self.notes.joined(separator: "\n"))
+                self.installButton.title = "Done"; self.installButton.isEnabled = true
+                self.installButton.action = #selector(self.closeWindow)
+                self.closeButton.isHidden = true
+            }
+            self.fit()
+            self.onDone?()
+        }
+    }
+}
+
+// MARK: - Log window
+
+final class LogWindow: NSWindowController {
+    let file: URL
+    let text = NSTextView()
+    var timer: Timer?
+    var lastSize: UInt64 = .max
+
+    init(title: String, file: URL) {
+        self.file = file
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 460),
+                         styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+        w.title = title
+        super.init(window: w)
+        text.isEditable = false
+        text.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        text.autoresizingMask = [.width]
+        let scroll = NSScrollView(); scroll.documentView = text; scroll.hasVerticalScroller = true
+        let path = NSTextField(labelWithString: file.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+        path.textColor = .secondaryLabelColor; path.lineBreakMode = .byTruncatingMiddle
+        let finder = NSButton(title: "Show in Finder", target: self, action: #selector(reveal))
+        let clear = NSButton(title: "Clear", target: self, action: #selector(clearLog))
+        let bar = NSStackView(views: [path, NSView(), finder, clear])
+        let root = NSStackView(views: [scroll, bar]); root.orientation = .vertical; root.spacing = 8
+        root.edgeInsets = NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
+        bar.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -20).isActive = true
+        w.contentView = root
+        w.center()
+        reload()
+        // Follow the file while the window is open.
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.reload() }
+    }
+    required init?(coder: NSCoder) { nil }
+
+    func reload() {
+        let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? UInt64) ?? nil
+        guard size != lastSize else { return }
+        lastSize = size ?? 0
+        guard let h = try? FileHandle(forReadingFrom: file) else {
+            text.string = "No log yet. It is written when PII Masker runs."; return
+        }
+        defer { try? h.close() }
+        let keep: UInt64 = 200_000   // show the last 200 KB
+        if let s = size, s > keep { try? h.seek(toOffset: s - keep) }
+        let data = (try? h.readToEnd()) ?? Data()
+        let atEnd = text.visibleRect.maxY >= text.bounds.maxY - 20
+        text.string = String(decoding: data, as: UTF8.self)
+        if atEnd { text.scrollToEndOfDocument(nil) }
+    }
+
+    @objc func reveal() { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+    @objc func clearLog() { try? Data().write(to: file); lastSize = .max; reload() }
+    override func close() { timer?.invalidate(); super.close() }
+}
+
+// MARK: - Menu bar
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    let menu = NSMenu()
+    var installer: InstallerWindow?
+    var logWindows: [String: LogWindow] = [:]
+    var pluginInstalled: Bool?   // nil = not checked yet / Claude Code missing
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        item.autosaveName = "PIIMaskerStatusItem"
+        setIcon(running: false)
+        // Keep the icon in step with the server: filled shield = running, outline = stopped.
+        Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.refreshIcon() }
+        refreshIcon()
+        menu.delegate = self
+        item.menu = menu
+        // A second launch asks this copy to show its menu (see main below).
+        DistributedNotificationCenter.default().addObserver(forName: showMenuNote, object: nil, queue: .main) { [weak self] _ in
+            self?.reopen()
+        }
+        // Installed: menu bar icon only (start the server from its menu). Not installed: the installer.
+        if Install.isInstalled { refreshPlugin(); warnIfIconHidden() } else { showInstaller() }
+    }
+
+    /// Opening the app again (Finder, Spotlight, Launchpad): installer if not installed, else the menu at the pointer.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        reopen()
+        return true
+    }
+
+    func reopen() {
+        if Install.isInstalled { showMenuAtPointer() } else { showInstaller() }
+    }
+
+    /// The same menu as the icon, shown where the mouse is; works even when macOS hides the icon.
+    func showMenuAtPointer() {
+        NSApp.activate(ignoringOtherApps: true)
+        menuNeedsUpdate(menu)
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+
+    /// On Macs with a notch, icons that do not fit in the menu bar are hidden. Say so once, and how to reach the menu.
+    func warnIfIconHidden() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            guard let w = self.item.button?.window, !w.occlusionState.contains(.visible) else { return }
+            guard !UserDefaults.standard.bool(forKey: "hiddenIconWarned") else { return }
+            UserDefaults.standard.set(true, forKey: "hiddenIconWarned")
+            let a = NSAlert()
+            a.messageText = "PII Masker is running, but its menu bar icon is hidden"
+            a.informativeText = "The menu bar is full, so macOS hid the shield icon (this happens on Macs with a notch). Open PII Masker again from Applications or Spotlight to show its menu where your pointer is, or free up space in the menu bar."
+            NSApp.activate(ignoringOtherApps: true)
+            a.runModal()
+        }
+    }
+
+    func setIcon(running: Bool) {
+        guard let b = item.button else { return }
+        b.image = NSImage(systemSymbolName: running ? "shield.lefthalf.filled" : "shield",
+                          accessibilityDescription: running ? "PII Masker server running" : "PII Masker server stopped")
+        b.image?.isTemplate = true
+        b.toolTip = running ? "PII Masker server is running" : "PII Masker server is stopped"
+    }
+
+    func refreshIcon() {
+        DispatchQueue.global().async {
+            let running = isRunning()
+            DispatchQueue.main.async { self.setIcon(running: running) }
+        }
+    }
+
+    /// Re-checks the server a few times after Start/Stop so the icon updates promptly.
+    func watchServer() {
+        DispatchQueue.global().async {
+            for _ in 0..<30 {
+                Thread.sleep(forTimeInterval: 0.5)
+                let running = isRunning()
+                DispatchQueue.main.async { self.setIcon(running: running) }
+            }
+        }
+    }
+
+    func refreshPlugin() {
+        guard let d = Install.dir else { return }
+        DispatchQueue.global().async {
+            let rc = run("./plugin.sh", ["status"], in: d)
+            DispatchQueue.main.async { self.pluginInstalled = rc == 0 ? true : (rc == 1 ? false : nil) }
+        }
+    }
+
+    func add(_ title: String, _ action: Selector?, to target: NSMenu? = nil) {
+        let m = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        m.target = self; m.isEnabled = action != nil
+        (target ?? menu).addItem(m)
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        menu.autoenablesItems = false
+        guard Install.isInstalled else {
+            add("PII Masker is not installed", nil)
+            add("Install…", #selector(showInstaller))
+            menu.addItem(.separator()); add("Quit", #selector(quit))
+            return
+        }
+        let running = isRunning()
+        setIcon(running: running)
+        add(running ? "Server: running at 127.0.0.1:8765" : "Server: stopped", nil)
+        add("Start PII Masker server", running ? nil : #selector(start))
+        add("Stop PII Masker server", running ? #selector(stop) : nil)
+        add("Open PII Masker", running ? #selector(openUI) : nil)
+        menu.addItem(.separator())
+        switch pluginInstalled {
+        case .some(true): add("Claude plugin: added", nil); add("Remove Claude plugin", #selector(removePlugin))
+        case .some(false): add("Claude plugin: not added", nil); add("Add Claude plugin", #selector(addPlugin))
+        case .none: add("Claude Code not found", nil); add("Install Claude Code…", #selector(showInstaller))
+        }
+        menu.addItem(.separator())
+        let logs = NSMenuItem(title: "Logs", action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        add("Server log", #selector(showServerLog), to: sub)
+        add("Install log", #selector(showInstallLog), to: sub)
+        logs.submenu = sub
+        menu.addItem(logs)
+        add("Update…", #selector(showInstaller))
+        add("Show install folder", #selector(showFolder))
+        add("Uninstall…", #selector(uninstall))
+        menu.addItem(.separator())
+        add("Quit menu bar icon", #selector(quit))
+        refreshPlugin()
+    }
+
+    @objc func showInstaller() {
+        if installer == nil || installer?.window?.isVisible == false { installer = InstallerWindow() }
+        installer?.onDone = { [weak self] in self?.refreshPlugin() }
+        NSApp.activate(ignoringOtherApps: true)
+        installer?.showWindow(nil)
+        installer?.window?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func openUI() { NSWorkspace.shared.open(URL(string: "http://127.0.0.1:8765/")!) }
+    @objc func start() { startApp(openBrowser: true); watchServer() }
+    @objc func stop() {
+        guard let d = Install.dir else { return }
+        DispatchQueue.global().async { run("./stop.sh", in: d); self.refreshIcon() }
+    }
+    @objc func showFolder() { if let d = Install.dir { NSWorkspace.shared.activateFileViewerSelecting([d]) } }
+    @objc func quit() { NSApp.terminate(nil) }
+    @objc func showServerLog() { showLog("PII Masker server log", "app.log") }
+    @objc func showInstallLog() { showLog("PII Masker install log", "install.log") }
+
+    func showLog(_ title: String, _ name: String) {
+        guard let d = Install.dir else { return }
+        if logWindows[name]?.window?.isVisible != true { logWindows[name] = LogWindow(title: title, file: d.appendingPathComponent(name)) }
+        NSApp.activate(ignoringOtherApps: true)
+        logWindows[name]?.showWindow(nil)
+        logWindows[name]?.window?.makeKeyAndOrderFront(nil)
+    }
+
+    func notify(_ title: String, _ text: String) {
+        DispatchQueue.main.async {
+            let a = NSAlert(); a.messageText = title; a.informativeText = text
+            NSApp.activate(ignoringOtherApps: true); a.runModal()
+        }
+    }
+
+    func pluginAction(_ verb: String) {
+        guard let d = Install.dir else { return }
+        DispatchQueue.global().async {
+            var out = ""
+            let rc = run("./plugin.sh", [verb], in: d) { out += $0 }
+            self.refreshPlugin()
+            self.notify(rc == 0 ? "Done" : "Could not change the plugin", out.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+    }
+    @objc func addPlugin() { pluginAction("add") }
+    @objc func removePlugin() { pluginAction("remove") }
+
+    @objc func uninstall() {
+        guard let d = Install.dir else { return }
+        let short = d.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
+        if Install.isGitCheckout(d) {
+            return notify("Uninstall refused", "\(short) is a git working copy, so it is not deleted. Remove the plugin from this menu and delete the folder yourself if you really want to.")
+        }
+        let a = NSAlert()
+        a.messageText = "Uninstall PII Masker?"
+        a.informativeText = "This stops the app, removes the Claude Code plugin and this install's keys, and deletes \(short) with your vault and masked files. Results masked with it can never be unmasked afterwards."
+        a.alertStyle = .critical
+        a.addButton(withTitle: "Uninstall"); a.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        DispatchQueue.global().async {
+            var out = ""
+            let rc = run("./uninstall.sh", ["--yes"], in: d) { out += $0 }
+            DispatchQueue.main.async {
+                if rc != 0 { return self.notify("Uninstall did not finish", out) }
+                Install.dir = nil
+                let b = NSAlert()
+                b.messageText = "PII Masker is uninstalled"
+                b.informativeText = "Move this menu bar app to the Trash as well?"
+                b.addButton(withTitle: "Move to Trash"); b.addButton(withTitle: "Keep")
+                if b.runModal() == .alertFirstButtonReturn {
+                    NSWorkspace.shared.recycle([Bundle.main.bundleURL]) { _, _ in NSApp.terminate(nil) }
+                } else { NSApp.terminate(nil) }
+            }
+        }
+    }
+}
+
+// MARK: - Start
+
+// Only one copy runs: a second launch (for example from the DMG while the installed app runs)
+// asks the running copy to show its menu, then quits.
+let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
+    .filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
+if !others.isEmpty {
+    DistributedNotificationCenter.default().postNotificationName(showMenuNote, object: nil, userInfo: nil, deliverImmediately: true)
+    exit(0)
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.accessory)
+app.run()

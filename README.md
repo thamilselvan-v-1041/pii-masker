@@ -8,148 +8,74 @@ Mask customer PII before giving files to Claude or ChatGPT, then restore the rea
 
 | | Needed |
 |---|---|
-| System | macOS, Windows or Linux |
-| Software | Python 3.10 or newer, git, Claude Code |
-| Memory (RAM) | about 400 MB while masking (medium name model, the default); 4 GB total is enough |
-| Disk | about 1 GB free (about 600 MB for the app and name model, plus download space) |
-| Internet | first install only; after that it runs fully offline |
+| System | macOS 12+, Linux or Windows |
+| Software | Claude Code. Python 3.10+ and git for the command-line install (the Mac app sets up Python itself) |
+| Memory | about 400 MB while masking |
+| Disk | about 600 MB |
+| Internet | first install only; after that it runs offline |
 
-## Quick start
+## Install
 
-Everything runs on your own computer: masking, the vault of real values, and unmasking. Claude only ever receives the masked copy.
+**Mac (recommended)**
+1. Download [PII-Masker.dmg](https://github.com/thamilselvan-v-1041/pii-masker/raw/main/releases/PII-Masker.dmg), open it and drag **PII Masker** to **Applications**.
+2. Open PII Masker. The first time, macOS may say it can't check the app: right-click it, choose **Open**, then **Open** again.
+3. Choose the install folder and click **Install**. A progress bar shows each step; if something fails, the error says why and the arrow next to it shows the full log. If Claude Code is missing, you can install it or skip.
+4. Start the server from the **shield icon** in the menu bar.
 
-See [Requirements](#requirements). The first install downloads a few hundred MB of packages and the name model; none of your files are uploaded.
-
-**macOS / Linux**, one command. Run it from the folder you want the app in; it creates a `pii-masker` folder there and adds the Claude Code plugin:
+**Mac / Linux, terminal.** Run from the folder you want it in (creates `./pii-masker`):
 ```bash
 curl -fsSL https://raw.githubusercontent.com/thamilselvan-v-1041/pii-masker/main/install.sh | bash
 ```
 
-**Windows** (PowerShell):
+**Windows**, PowerShell (not yet tested on a real Windows machine):
 ```powershell
 irm https://raw.githubusercontent.com/thamilselvan-v-1041/pii-masker/main/install.ps1 | iex
 ```
 
-Already cloned the repo? Run `./install.sh` (or `install.ps1` on Windows) inside it. Options: `--start` to start the app afterwards, `--no-plugin` to skip the Claude Code plugin, `--small` or `--large` to pick another name model (see [Name model](#name-model)) (in PowerShell: `-Start`, `-NoPlugin`, `-Small`, `-Large`). Running it again is safe: it updates the app and skips what is already installed.
+**Install options** for `./install.sh` (PowerShell: `-Start`, `-NoPlugin`, `-Small`, `-Large`):
 
-New computer with nothing installed? Follow [Install on a new computer](#install-on-a-new-computer-step-by-step).
+| Option | Effect |
+|---|---|
+| `--start` | Start the server when the install is done |
+| `--no-plugin` | Don't add the Claude Code plugin |
+| `--install-claude` | Install Claude Code too if it is missing |
+| `--small` / `--large` | Smaller (about 150 MB memory, misses more names) or larger (about 750 MB) name model instead of the default medium |
+| `--step NAME` | Run one step only: `files`, `python`, `packages`, `model`, `claude`, `plugin` |
 
-Then start the app whenever you want to use it, from the folder you installed in, and keep its window open:
-```bash
-cd pii-masker && ./start.sh
-```
-On Windows, double-click `start.bat` in the `pii-masker` folder. The app opens at http://127.0.0.1:8765.
+## Use
 
-Ask Claude about a customer file as usual. The plugin masks it before Claude reads it and unmasks Claude's result on your computer. If the app is not running, the plugin refuses to mask and Claude gets nothing. Details: [claude-plugin/README.md](claude-plugin/README.md).
+1. Start the server: shield icon → **Start PII Masker server**, or `./start.sh` in the `pii-masker` folder (Windows: `start.bat`).
+2. Ask Claude Code about a customer file as usual. The plugin masks it first and unmasks Claude's result on your computer. If the server is stopped, the plugin refuses and Claude gets nothing.
 
-If Claude Code was not installed yet when you ran the installer, add the plugin in Claude Code:
-```
-/plugin marketplace add thamilselvan-v-1041/pii-masker
-/plugin install pii-masker@pii-masker
-```
+**Menu bar icon** (filled shield = running): Start / Stop server, Open PII Masker, Add / Remove Claude plugin, Logs (server and install), Update…, Show install folder, Uninstall…. If the menu bar is full and macOS hides the icon (Macs with a notch), open PII Masker again from Applications: its menu appears where your pointer is.
 
-**Claude desktop / claude.ai plugin upload:** download [pii-masker-plugin.zip](https://github.com/thamilselvan-v-1041/pii-masker/raw/main/releases/pii-masker-plugin.zip) and upload it under Plugins → Upload a plugin (maintainers: rebuild it with `tools/build_plugin_zip.sh` after changing the plugin). The app above must still be installed and running on the same computer; where Claude cannot run commands on your computer (cloud or sandboxed sessions) the plugin refuses to mask, so Claude gets nothing.
+**Commands**, inside the `pii-masker` folder:
 
-Scanned PDFs: on macOS, text is read with Apple Vision (about 99% accurate). On Windows and Linux, RapidOCR is used, which is less accurate on scans.
+| Command | What it does |
+|---|---|
+| `./start.sh` | Start the server at http://127.0.0.1:8765 (`--port N`, `--no-browser`) |
+| `./stop.sh` | Stop the server |
+| `./plugin.sh add` / `remove` / `status` | Add, remove or check the Claude Code plugin |
+| `./install.sh` | Update; finished steps are skipped and your data is kept |
+| `./uninstall.sh` | Remove everything (below) |
 
-## Install on a new computer (step by step)
+Plugin by hand, inside Claude Code: `/plugin marketplace add thamilselvan-v-1041/pii-masker` then `/plugin install pii-masker@pii-masker`. For Claude desktop: upload [pii-masker-plugin.zip](https://github.com/thamilselvan-v-1041/pii-masker/raw/main/releases/pii-masker-plugin.zip) under Plugins → Upload a plugin. The server must still run on the same computer.
 
-These steps start from a computer with nothing installed. Skip any step whose tool you already have.
+## Update
 
-### macOS
+Menu bar → **Update…**, or run `./install.sh` again. Your vault and masked files are kept.
 
-1. **Open Terminal** (Cmd+Space, type "Terminal", press Enter).
-2. **Install git**. Skip this if `git --version` already shows a version.
-   ```bash
-   xcode-select --install
-   ```
-   Click **Install** in the window that appears and wait for it to finish.
-3. **Install Homebrew**, if it is not installed yet:
-   ```bash
-   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-   ```
-   When it finishes, run the two `eval ...` lines it prints under "Next steps".
-4. **Install Python**:
-   ```bash
-   brew install python
-   ```
-5. **Install Claude Code**:
-   ```bash
-   curl -fsSL https://claude.ai/install.sh | bash
-   ```
-6. **Sign in to Claude Code once**: run `claude`, sign in in the browser, then type `/exit`.
-   ```bash
-   claude
-   ```
-7. **Install PII Masker and its Claude Code plugin** (about 2 minutes):
-   ```bash
-   curl -fsSL https://raw.githubusercontent.com/thamilselvan-v-1041/pii-masker/main/install.sh | bash
-   ```
-   It ends with "PII Masker is installed in ./pii-masker". To install somewhere else, `cd` to that folder first.
-8. **Start the app**, and leave this Terminal window open:
-   ```bash
-   cd pii-masker && ./start.sh
-   ```
-   Your browser opens http://127.0.0.1:8765.
-9. **Use it**: open a **new** Terminal window, go to your work folder, run `claude` and ask about a customer file. Claude only ever sees the masked copy.
+## Uninstall
 
-### Windows
+Menu bar → **Uninstall…**, or `./uninstall.sh` (asks first; `--yes` skips the question). It stops the server, removes the Claude Code plugin, this install's keychain keys, `~/.pii-masker` and the install folder with its vault and masked files. **Results masked with it can never be unmasked afterwards.** The Mac app then offers to move itself to the Trash. A git clone of this repo is never deleted.
 
-1. **Install Python** from https://www.python.org/downloads/. On the first screen, tick **Add python.exe to PATH**, then click **Install Now**.
-2. **Install git** from https://git-scm.com/download/win. The default options are fine.
-3. **Open PowerShell** from the Start menu and install Claude Code:
-   ```powershell
-   irm https://claude.ai/install.ps1 | iex
-   ```
-4. **Sign in to Claude Code once**: run `claude`, sign in, then type `/exit`.
-5. **Close PowerShell, open a new window** (so it finds the new programs), and install PII Masker and its plugin:
-   ```powershell
-   irm https://raw.githubusercontent.com/thamilselvan-v-1041/pii-masker/main/install.ps1 | iex
-   ```
-6. **Start the app**: double-click `start.bat` in the `pii-masker` folder the installer created, and keep that window open.
-7. **Use it**: run `claude` in another PowerShell window and work as usual.
+Nothing is left in pip's download cache: the installer downloads without caching.
 
-The Windows installer has not yet been tested on a real Windows machine. If a step fails, please open an issue with the error.
+## Good to know
 
-### Every day after that
-
-1. Start the app: `./start.sh` inside the `pii-masker` folder on macOS, or double-click `start.bat` there on Windows.
-2. Use Claude Code.
-3. When you are done, press **Ctrl+C** in the app window. Do not use Ctrl+Z: it only pauses the app, and the plugin then cannot mask anything.
-
-### Updating
-
-Run the same install command again (step 7 on macOS, step 5 on Windows). It updates the app and skips what is already installed. Your vault and data are kept.
-
-### Good to know
-
-- **Each computer has its own vault.** Files masked on one computer can be unmasked only on that same computer.
-- **If the app is not running**, the plugin refuses to mask and Claude gets nothing, so real data never slips through.
-- **Scanned PDFs**: macOS reads them with Apple Vision (very accurate); Windows and Linux use RapidOCR, which is weaker on scans.
-
-## Run (manual setup)
-
-```bash
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && .venv/bin/python -m spacy download en_core_web_md
-```
-
-```bash
-.venv/bin/python -m pii_masker
-```
-
-The app opens at http://127.0.0.1:8765. Options: `--port`, `--data <folder>` (default `./data`), `--no-browser`, `--keystore file` (default: macOS Keychain).
-
-### Name model
-
-Names, companies and places have no fixed pattern, so the app finds them with a local spaCy name model (not an LLM). Pick its size with an install option; the choice is saved in `.env` as `PII_MASKER_NER_MODEL`.
-
-| Install option | Model | Memory while masking | Download |
-|---|---|---|---|
-| (default) | `en_core_web_md` | about 400 MB | about 50 MB |
-| `--small` | `en_core_web_sm` | about 150 MB | about 15 MB; misses more names |
-| `--large` | `en_core_web_lg` | about 750 MB | about 400 MB |
-
-On the synthetic test set below, medium and large give the same result, but medium can miss some mid-sentence names (see [Known limits](#known-limits-of-the-first-cut)).
+- Each computer has its own vault: files masked on one computer can be unmasked only there.
+- Scanned PDFs: macOS reads them with Apple Vision (very accurate); Windows and Linux use RapidOCR (weaker).
+- The name model (spaCy, local, not an LLM) is saved in `.env` as `PII_MASKER_NER_MODEL`. Medium can miss a name mid-sentence with little context; use `--large` if that matters.
 
 ## Workflow
 
@@ -207,6 +133,10 @@ curl -s -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
 `claude-plugin/` holds a Claude Code plugin that calls this API automatically: files are masked before Claude reads them, and results are unmasked on this computer. Install and limits: [claude-plugin/README.md](claude-plugin/README.md).
 
 Every API request (mask, unmask, blocked read) is logged with the tool that made it, the file, counts by type and links to the original, masked, AI result and unmasked versions. Open **Claude activity** in the app's top bar (`/activity`).
+
+## Building the Mac app
+
+`macos/build_dmg.sh` compiles `macos/PIIMasker.swift` into a universal **PII Masker.app** (menu bar app with the installer, carrying this repo's source) and writes `releases/PII-Masker.dmg`. Needs the Xcode command line tools. The app is signed ad hoc only; for sharing without the macOS warning it needs an Apple Developer ID signature and notarization.
 
 ## Known limits of the first cut
 

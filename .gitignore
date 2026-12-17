@@ -13,3 +13,9 @@ samples/abcdground_truth.txt
 samples/masked_test_manual_files/
 samples/ground_truth.json
 .env
+.tools/
+macos/build/
+*.swp
+*.swo
+app.log
+install.log
