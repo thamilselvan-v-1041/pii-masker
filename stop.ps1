@@ -11,5 +11,31 @@ $procs = Get-CimInstance Win32_Process -Filter "Name LIKE 'python%'" | Where-Obj
      $_.CommandLine.IndexOf($AppDir, [StringComparison]::OrdinalIgnoreCase) -ge 0)
 }
 if (-not $procs) { Write-Output "PII Masker is not running from this folder."; exit 0 }
-foreach ($p in $procs) { & taskkill.exe /PID $p.ProcessId /T /F *> $null }
-Write-Output "PII Masker stopped."
+
+# Ask it to stop gracefully: it finishes requests and masking jobs in progress, then turns Claude masking off.
+# The per-start stop key is in data\.stop_key (the Claude plugin never gets it).
+$port = 8765
+$portFile = Join-Path $AppDir "data\.port"   # the port in use (may not be 8765 when that was busy)
+if (Test-Path $portFile) { $port = [int](Get-Content $portFile -Raw).Trim() }
+$keyFile = Join-Path $AppDir "data\.stop_key"
+if (Test-Path $keyFile) {
+    try {
+        Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$port/internal/shutdown" -Headers @{ "X-Stop-Key" = (Get-Content $keyFile -Raw).Trim() } -TimeoutSec 10 | Out-Null
+    } catch { }
+}
+$ids = @($procs | ForEach-Object { $_.ProcessId })
+for ($i = 1; $i -le 120; $i++) {
+    Start-Sleep -Seconds 1
+    $ids = @($ids | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
+    if ($ids.Count -eq 0) { break }
+    if ($i -eq 3) { Write-Output "Waiting for work in progress to finish..." }
+}
+if ($ids.Count -gt 0) {
+    foreach ($id in $ids) { & taskkill.exe /PID $id /T /F *> $null }
+    # A forced stop cannot switch masking off itself; do it here so the switch matches the stopped server.
+    $vpy = Join-Path $AppDir ".venv\Scripts\python.exe"
+    if (Test-Path $vpy) { Push-Location $AppDir; & $vpy -m pii_masker plugin off *> $null; Pop-Location }
+    Write-Output "PII Masker stopped (forced after 2 minutes)."
+} else {
+    Write-Output "PII Masker stopped. Claude masking is off."
+}

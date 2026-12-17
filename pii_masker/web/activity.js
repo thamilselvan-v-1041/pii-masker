@@ -4,7 +4,7 @@
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   let items = [], counts = {}, fAction = "";
 
-  // Claude plugin on/off switch (off by default)
+  // Claude masking on/off switch (on while the server runs)
   function showPlugin(on) {
     $("#pluginToggle").checked = on;
     $("#pluginToggle").disabled = false;

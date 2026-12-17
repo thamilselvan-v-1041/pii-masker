@@ -14,6 +14,11 @@
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Tray icons (rendered by macos/make_icons.swift from the same mask as the Mac menu bar). -->
+    <EmbeddedResource Include="tray-running.png" LogicalName="tray-running.png" />
+    <EmbeddedResource Include="tray-stopped.png" LogicalName="tray-stopped.png" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- Lets the build run on any machine with the .NET SDK (Windows, macOS, Linux). -->
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>

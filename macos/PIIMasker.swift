@@ -40,8 +40,8 @@ func run(_ script: String, _ args: [String] = [], in dir: URL?, output: ((String
     return p.terminationStatus
 }
 
-func isRunning(port: Int = 8765) -> Bool {
-    guard let url = URL(string: "http://127.0.0.1:\(port)/") else { return false }
+func isRunning() -> Bool {
+    guard let url = URL(string: Install.url) else { return false }
     var req = URLRequest(url: url); req.timeoutInterval = 0.6
     let sem = DispatchSemaphore(value: 0)
     var ok = false
@@ -68,6 +68,13 @@ enum Install {
         guard let d = dir else { return false }
         return FileManager.default.isExecutableFile(atPath: d.appendingPathComponent(".venv/bin/python").path)
     }
+    /// Port the server uses: written to data/.port at start (the next free one when 8765 is busy).
+    static var port: Int {
+        guard let d = dir, let s = try? String(contentsOf: d.appendingPathComponent("data/.port"), encoding: .utf8),
+              let p = Int(s.trimmingCharacters(in: .whitespacesAndNewlines)) else { return 8765 }
+        return p
+    }
+    static var url: String { "http://127.0.0.1:\(port)/" }
     static var bundledSource: URL { Bundle.main.resourceURL!.appendingPathComponent("app") }
     /// A git working copy (a developer's clone) is never used as the install folder: uninstall would delete it.
     static func isGitCheckout(_ u: URL) -> Bool {
@@ -90,7 +97,7 @@ func startApp(openBrowser: Bool) {
     if openBrowser {
         DispatchQueue.global().async {
             for _ in 0..<40 where !isRunning() { Thread.sleep(forTimeInterval: 0.5) }
-            if isRunning() { DispatchQueue.main.async { NSWorkspace.shared.open(URL(string: "http://127.0.0.1:8765/")!) } }
+            if isRunning() { DispatchQueue.main.async { NSWorkspace.shared.open(URL(string: Install.url)!) } }
         }
     }
 }
@@ -315,7 +322,7 @@ final class InstallerWindow: NSWindowController {
             } else {
                 self.progress.doubleValue = self.total
                 self.status.textColor = .labelColor
-                self.status.stringValue = "PII Masker is installed. Start the server from the shield icon in the menu bar."
+                self.status.stringValue = "PII Masker is installed. Start the server from the mask icon in the menu bar."
                     + (self.notes.isEmpty ? "" : "\n\n" + self.notes.joined(separator: "\n"))
                 self.installButton.title = "Done"; self.installButton.isEnabled = true
                 self.installButton.action = #selector(self.closeWindow)
@@ -385,7 +392,7 @@ final class LogWindow: NSWindowController {
 // MARK: - Menu bar
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)   // the mask symbol is wider than square
     let menu = NSMenu()
     var installer: InstallerWindow?
     var logWindows: [String: LogWindow] = [:]
@@ -394,7 +401,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
         item.autosaveName = "PIIMaskerStatusItem"
         setIcon(running: false)
-        // Keep the icon in step with the server: filled shield = running, outline = stopped.
+        // Keep the icon in step with the server: filled mask = running, outline = stopped.
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.refreshIcon() }
         refreshIcon()
         menu.delegate = self
@@ -432,7 +439,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             UserDefaults.standard.set(true, forKey: "hiddenIconWarned")
             let a = NSAlert()
             a.messageText = "PII Masker is running, but its menu bar icon is hidden"
-            a.informativeText = "The menu bar is full, so macOS hid the shield icon (this happens on Macs with a notch). Open PII Masker again from Applications or Spotlight to show its menu where your pointer is, or free up space in the menu bar."
+            a.informativeText = "The menu bar is full, so macOS hid the mask icon (this happens on Macs with a notch). Open PII Masker again from Applications or Spotlight to show its menu where your pointer is, or free up space in the menu bar."
             NSApp.activate(ignoringOtherApps: true)
             a.runModal()
         }
@@ -440,9 +447,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func setIcon(running: Bool) {
         guard let b = item.button else { return }
-        b.image = NSImage(systemSymbolName: running ? "shield.lefthalf.filled" : "shield",
-                          accessibilityDescription: running ? "PII Masker server running" : "PII Masker server stopped")
+        // Mask icon: filled = server running, outline = stopped. Sized like the other menu bar icons.
+        let size = NSImage.SymbolConfiguration(pointSize: 15, weight: .medium, scale: .large)
+        b.image = NSImage(systemSymbolName: running ? "theatermasks.fill" : "theatermasks",
+                          accessibilityDescription: running ? "PII Masker server running" : "PII Masker server stopped")?
+            .withSymbolConfiguration(size)
         b.image?.isTemplate = true
+        b.imagePosition = .imageOnly
         b.toolTip = running ? "PII Masker server is running" : "PII Masker server is stopped"
     }
 
@@ -489,7 +500,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let running = isRunning()
         setIcon(running: running)
-        add(running ? "Server: running at 127.0.0.1:8765" : "Server: stopped", nil)
+        add(running ? "Server: running at 127.0.0.1:\(Install.port)" : "Server: stopped", nil)
         add("Start PII Masker server", running ? nil : #selector(start))
         add("Stop PII Masker server", running ? #selector(stop) : nil)
         add("Open PII Masker", running ? #selector(openUI) : nil)
@@ -522,7 +533,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         installer?.window?.makeKeyAndOrderFront(nil)
     }
 
-    @objc func openUI() { NSWorkspace.shared.open(URL(string: "http://127.0.0.1:8765/")!) }
+    @objc func openUI() { NSWorkspace.shared.open(URL(string: Install.url)!) }
     @objc func start() { startApp(openBrowser: true); watchServer() }
     @objc func stop() {
         guard let d = Install.dir else { return }

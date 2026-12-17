@@ -1,8 +1,9 @@
 """On/off switch for the Claude Code plugin, kept next to the connection file (~/.pii-masker/plugin.json).
 
-Off by default: until the user turns it on, the plugin's hooks let every request through unchanged and its
-MCP tools answer that masking is turned off. Only the user changes it, from the app's Claude activity page or with
-`python3 -m pii_masker plugin on|off|status`; the plugin itself never writes it.
+The server turns masking on when it starts and off when it stops (see __main__). While it runs, the user can turn
+it off and on from the web page header, the Claude activity page or `python3 -m pii_masker plugin on|off|status`.
+When off, the plugin's hooks let every request through unchanged and its MCP tools answer that masking is off.
+The plugin itself never writes it.
 """
 from __future__ import annotations
 

@@ -69,7 +69,7 @@ cat > "$STAGE/How to install.txt" <<'EOF'
 1. Drag "PII Masker" onto "Applications".
 2. Open PII Masker from Applications. The first time, macOS may say it cannot check the app:
    right-click PII Masker, choose Open, then Open again.
-3. The installer sets everything up on this Mac. Then use the shield icon in the menu bar
+3. The installer sets everything up on this Mac. Then use the mask icon in the menu bar
    to start the server. If the menu bar is full (Macs with a notch), open PII Masker again
    from Applications and its menu appears where your pointer is.
 EOF

@@ -23,14 +23,22 @@ if [ -z "${PIDS// /}" ]; then
   exit 0
 fi
 
-# Ask it to stop; resume it if it was paused, so it can; force it after 10 seconds.
+# Ask it to stop. It finishes requests and masking jobs in progress first, then turns Claude masking off.
+# Resume it if it was paused (Ctrl+Z) so it can; force it only after 2 minutes.
 kill $PIDS 2>/dev/null
 alive="$PIDS"
-for _ in 1 2 3 4 5 6 7 8 9 10; do
+for i in $(seq 1 120); do
   kill -CONT $alive 2>/dev/null
   sleep 1
   still=""; for pid in $alive; do kill -0 "$pid" 2>/dev/null && still="$still $pid"; done
   alive="$still"; [ -z "$alive" ] && break
+  [ "$i" = 3 ] && echo "Waiting for work in progress to finish…"
 done
-[ -n "$alive" ] && kill -9 $alive 2>/dev/null
-echo "PII Masker stopped."
+if [ -n "$alive" ]; then
+  kill -9 $alive 2>/dev/null
+  # A forced stop cannot switch masking off itself; do it here so the switch matches the stopped server.
+  [ -x "$APP_DIR/.venv/bin/python" ] && (cd "$APP_DIR" && .venv/bin/python -m pii_masker plugin off >/dev/null 2>&1)
+  echo "PII Masker stopped (forced after 2 minutes)."
+else
+  echo "PII Masker stopped. Claude masking is off."
+fi

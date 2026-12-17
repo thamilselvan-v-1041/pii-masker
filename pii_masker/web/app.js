@@ -27,6 +27,22 @@
     return raw ? res : res.json();
   }
 
+  // ------------------------------------------------------------------ Claude masking switch (on while the server runs)
+  function showPlugin(on) {
+    const t = $("#pluginToggle");
+    t.checked = on; t.disabled = false;
+    $("#pluginLabel").textContent = `Claude masking: ${on ? "On" : "Off"}`;
+    t.closest(".plugin-switch").classList.toggle("off", !on);
+  }
+  $("#pluginToggle").addEventListener("change", async (e) => {
+    const want = e.target.checked;
+    e.target.disabled = true;
+    try { showPlugin((await api("POST", "/api/plugin", { enabled: want })).enabled); }
+    catch (_) { showPlugin(!want); }
+    if (!want) toast("Claude masking is off: Claude Code reads files without masking until you turn it back on.", "bad");
+  });
+  api("GET", "/api/plugin").then((r) => showPlugin(r.enabled)).catch(() => {});
+
   function toast(msg, kind = "") {
     const el = document.createElement("div");
     el.className = `toast ${kind}`;

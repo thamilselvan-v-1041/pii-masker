@@ -5,12 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="app-token" content="__APP_TOKEN__">
 <title>PII Masker</title>
+<link rel="icon" type="image/png" href="/static/icon.png?v=__VERSION__">
 <link rel="stylesheet" href="/static/styles.css?v=__VERSION__">
 </head>
 <body>
 <header class="topbar">
-  <div class="brand"><span class="logo">◧</span> PII Masker</div>
+  <div class="brand"><img class="logo" src="/static/icon.png?v=__VERSION__" alt=""> PII Masker</div>
   <div class="top-right">
+    <label class="plugin-switch" title="Masking turns on when the server starts and off when it stops. When off, the Claude Code plugin does not mask or block anything.">
+      <span id="pluginLabel">Claude masking: …</span>
+      <input type="checkbox" id="pluginToggle" role="switch" disabled>
+      <span class="track" aria-hidden="true"></span>
+    </label>
     <a class="pill link" href="/activity" target="_blank" rel="noopener" title="Files Claude asked to mask or unmask">Claude activity</a>
     <span class="pill" title="Masking, the vault and unmasking all run on this computer">🔒 Local only</span>
     <span class="pill" id="modelStatus"></span>

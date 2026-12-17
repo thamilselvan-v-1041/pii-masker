@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import os
 import threading
+import time
 import warnings
 import webbrowser
 from pathlib import Path
@@ -27,6 +28,69 @@ def write_connection(app, url: str, data_dir: Path) -> Path:
     with os.fdopen(fd, "w") as f:
         json.dump(info, f, indent=2)
     return path
+
+
+def write_stop_key(app, data_dir: Path) -> Path:
+    """A per-start key that lets stop.sh / stop.ps1 ask for a graceful stop. Kept in the data folder (mode 600),
+    which the Claude plugin never reads, and never put in the connection file."""
+    import secrets
+
+    app.state.stop_key = secrets.token_urlsafe(32)
+    path = data_dir / ".stop_key"
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(app.state.stop_key)
+    return path
+
+
+def write_port(data_dir: Path, port: int) -> Path:
+    """The port in use, for the menu bar / tray app and stop.ps1 (the port may not be 8765)."""
+    path = data_dir / ".port"
+    path.write_text(str(port))
+    return path
+
+
+def free_port(start: int, tries: int = 50) -> int:
+    """The first port from `start` that nothing on 127.0.0.1 is listening on."""
+    import socket
+
+    for port in range(start, start + tries):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind(("127.0.0.1", port))
+                return port
+            except OSError:
+                continue
+    raise SystemExit(f"No free port between {start} and {start + tries - 1}. Stop another program or use --port.")
+
+
+def running_url(data_dir: Path) -> str | None:
+    """URL of a PII Masker server already running from this data folder, if any (from the connection file)."""
+    import json
+    import urllib.request
+
+    path = Path(os.environ.get("PII_MASKER_CONNECTION") or Path.home() / ".pii-masker" / "connection.json")
+    try:
+        info = json.loads(path.read_text())
+        if Path(info.get("data_dir", "")).resolve() != data_dir:
+            return None
+        os.kill(int(info["pid"]), 0)   # still alive?
+        url = info["url"].rsplit("/api/v1", 1)[0] + "/"
+        urllib.request.urlopen(url, timeout=1).close()
+        return url
+    except Exception:  # noqa: BLE001  (no file, other folder, process gone, not answering)
+        return None
+
+
+def owns_connection() -> bool:
+    """True when the connection file still points at this server (another copy may have started since)."""
+    import json
+
+    path = Path(os.environ.get("PII_MASKER_CONNECTION") or Path.home() / ".pii-masker" / "connection.json")
+    try:
+        return json.loads(path.read_text()).get("pid") == os.getpid()
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def plugin_command(args: list[str]) -> None:
@@ -57,6 +121,20 @@ def main() -> None:
                     help="where project keys are kept (default: OS keychain)")
     a = ap.parse_args()
     os.environ["PII_MASKER_KEYSTORE"] = a.keystore
+    data_dir = Path(a.data).resolve()
+
+    # Already running from this data folder? Don't start a second copy on the same vault.
+    running = running_url(data_dir)
+    if running:
+        print(f"\n  PII Masker is already running at {running}\n")
+        if not a.no_browser:
+            webbrowser.open(running)
+        return
+    # Port busy (another program)? Use the next free one instead of stopping.
+    port = free_port(a.port)
+    if port != a.port:
+        print(f"\n  Port {a.port} is in use; using port {port} instead.")
+    a.port = port
 
     import uvicorn
 
@@ -68,9 +146,39 @@ def main() -> None:
           f"  Claude API: {url}api/v1  (key in {Path(a.data).resolve() / 'api_key'})\n"
           f"  Masked workspace: {app.state.workspace['masked']}\n  Press Ctrl+C to stop.\n")
     write_connection(app, url, Path(a.data).resolve())
+    stop_key_file = write_stop_key(app, data_dir)
+    port_file = write_port(data_dir, a.port)
+
+    from .plugin_switch import set_enabled
+
+    set_enabled(True)   # masking follows the server: on while it runs
+    print("  Claude masking: ON (turn it off in the page header)\n", flush=True)
     if not a.no_browser:
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
-    uvicorn.run(app, host="127.0.0.1", port=a.port, log_level="warning")
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=a.port, log_level="warning"))
+    app.state.server = server
+    # uvicorn re-sends SIGTERM after its graceful shutdown; exit normally then, so the cleanup below still runs.
+    import signal
+
+    def exit_cleanly(*_):
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, exit_cleanly)
+    try:
+        server.run()   # returns on Ctrl+C, SIGTERM (stop.sh) or /internal/shutdown (stop.ps1), after open requests finish
+    finally:
+        # Let masking jobs that are still running finish, so no file is left half-masked.
+        waited = 0
+        while app.state.busy() and waited < 600:
+            if waited == 0:
+                print("  Waiting for masking in progress to finish…", flush=True)
+            time.sleep(1)
+            waited += 1
+        if owns_connection():
+            set_enabled(False)
+        stop_key_file.unlink(missing_ok=True)
+        port_file.unlink(missing_ok=True)
+        print("  PII Masker stopped. Claude masking: OFF.", flush=True)
 
 
 if __name__ == "__main__":

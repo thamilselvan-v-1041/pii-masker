@@ -75,6 +75,11 @@ def create_app(data_dir: str | Path, port: int = 8765) -> FastAPI:
             given = auth[7:].strip() if auth.lower().startswith("bearer ") else request.headers.get("x-api-key", "")
             if not given or not secrets.compare_digest(given, app.state.api_key):
                 return JSONResponse({"detail": "Missing or invalid API key"}, status_code=401)
+        elif path == "/internal/shutdown":
+            # Only stop.sh / stop.ps1 / uninstall know this key (data/.stop_key); the Claude plugin never gets it.
+            key = getattr(app.state, "stop_key", "")
+            if not key or not secrets.compare_digest(request.headers.get("x-stop-key", ""), key):
+                return JSONResponse({"detail": "Forbidden"}, status_code=403)
         elif path.startswith("/api/") and not secrets.compare_digest(request.headers.get("x-pii-token", ""), token):
             return JSONResponse({"detail": "Missing or invalid app token"}, status_code=401)
         resp = await call_next(request)
@@ -85,6 +90,15 @@ def create_app(data_dir: str | Path, port: int = 8765) -> FastAPI:
                                                    "connect-src 'self'; frame-ancestors 'none'")
         resp.headers["Cache-Control"] = "no-store"
         return resp
+
+    @app.post("/internal/shutdown")
+    def shutdown():
+        """Graceful stop: finish requests and masking jobs in progress, then exit (see __main__)."""
+        server = getattr(app.state, "server", None)
+        if server is None:
+            raise StoreError("Not running under the PII Masker launcher.")
+        server.should_exit = True
+        return {"stopping": True, "busy": bool(app.state.busy())}
 
     from .api_v1 import register as register_api_v1
 
@@ -115,7 +129,7 @@ def create_app(data_dir: str | Path, port: int = 8765) -> FastAPI:
                   else ("unavailable" if engine._NLP_FAILED else "loading"))
         return {"version": __version__, "supported": SUPPORTED + [".zip"], "kinds": KINDS, "data_dir": str(store.dir), "ner_model": status}
 
-    # ------------------------------------------------------------------ Claude plugin on/off (off by default)
+    # ------------------------------------------------------------------ Claude masking on/off (on while the server runs)
     @app.get("/api/plugin")
     def plugin_state():
         from .plugin_switch import is_enabled
@@ -240,6 +254,9 @@ def create_app(data_dir: str | Path, port: int = 8765) -> FastAPI:
             jobs[jid] = j
         threading.Thread(target=_run_job, args=(j,), daemon=True).start()
         return _job_view(j)
+
+    # Used at shutdown: wait until upload jobs that are still masking have finished.
+    app.state.busy = lambda: any(j.get("state") == "running" for j in list(jobs.values()))
 
     @app.get("/api/jobs/{jid}")
     def job_status(jid: str):

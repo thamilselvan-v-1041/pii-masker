@@ -7,7 +7,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -69,11 +68,11 @@ namespace PIIMasker
             }
         }
 
-        public static bool IsRunning(int port = 8765)
+        public static bool IsRunning()
         {
             try
             {
-                var req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + "/");
+                var req = (HttpWebRequest)WebRequest.Create(Install.Url);
                 req.Timeout = 600; req.Proxy = null;
                 using (req.GetResponse()) { }
                 return true;
@@ -116,6 +115,17 @@ namespace PIIMasker
         }
 
         public static bool IsInstalled { get { return Dir != null && File.Exists(Path.Combine(Dir, ".venv", "Scripts", "python.exe")); } }
+        /// Port the server uses: written to data\.port at start (the next free one when 8765 is busy).
+        public static int Port
+        {
+            get
+            {
+                int p;
+                string f = Dir == null ? null : Path.Combine(Dir, "data", ".port");
+                return f != null && File.Exists(f) && int.TryParse(File.ReadAllText(f).Trim(), out p) ? p : 8765;
+            }
+        }
+        public static string Url { get { return "http://127.0.0.1:" + Port + "/"; } }
         public static string BundledSource { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "app"); } }
         /// A git working copy (a developer's clone) is never used as the install folder: uninstall would delete it.
         public static bool IsGitCheckout(string dir) { return Directory.Exists(Path.Combine(dir, ".git")) || File.Exists(Path.Combine(dir, ".git")); }
@@ -421,7 +431,7 @@ namespace PIIMasker
         readonly ContextMenuStrip menu = new ContextMenuStrip();
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 5000 };
         readonly Control ui = new Control();
-        readonly Icon runningIcon = Shield(true), stoppedIcon = Shield(false);
+        readonly Icon runningIcon = TrayIcon("tray-running.png"), stoppedIcon = TrayIcon("tray-stopped.png");
         InstallerForm installer;
         readonly Dictionary<string, LogForm> logs = new Dictionary<string, LogForm>();
         int pluginState = -1;   // 0 added, 1 not added, 3 Claude Code missing, -1 not checked yet
@@ -456,7 +466,7 @@ namespace PIIMasker
                 k.SetValue("TipShown", 1);
             }
             icon.ShowBalloonTip(8000, "PII Masker is in the system tray",
-                "If you don't see the shield icon, click ^ next to the clock. Opening PII Masker again from the Start menu also shows its menu.", ToolTipIcon.Info);
+                "If you don't see the mask icon, click ^ next to the clock. Opening PII Masker again from the Start menu also shows its menu.", ToolTipIcon.Info);
         }
 
         void Reopen() { if (Install.IsInstalled) ShowMenuAtPointer(); else ShowInstaller(); }
@@ -471,22 +481,12 @@ namespace PIIMasker
             menu.Show(Cursor.Position);
         }
 
-        static Icon Shield(bool filled)
+        /// Mask icon embedded in the exe: filled blue = running, grey outline = stopped (same mask as the Mac menu bar).
+        static Icon TrayIcon(string name)
         {
-            var bmp = new Bitmap(32, 32);
-            using (var g = Graphics.FromImage(bmp))
-            using (var path = new GraphicsPath())
-            {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                path.AddLines(new[] { new PointF(16, 2), new PointF(28, 7), new PointF(28, 15) });
-                path.AddBezier(new PointF(28, 15), new PointF(28, 23), new PointF(22, 28), new PointF(16, 30));
-                path.AddBezier(new PointF(16, 30), new PointF(10, 28), new PointF(4, 23), new PointF(4, 15));
-                path.AddLines(new[] { new PointF(4, 15), new PointF(4, 7) });
-                path.CloseFigure();
-                if (filled) using (var b = new SolidBrush(Color.FromArgb(0, 120, 212))) g.FillPath(b, path);
-                using (var p = new Pen(filled ? Color.FromArgb(0, 90, 160) : Color.Gray, 2.5f)) g.DrawPath(p, path);
-            }
-            return Icon.FromHandle(bmp.GetHicon());
+            using (var stream = typeof(Tray).Assembly.GetManifestResourceStream(name))
+            using (var bmp = new Bitmap(stream))
+                return Icon.FromHandle(bmp.GetHicon());
         }
 
         void SetIcon(bool isRunning)
@@ -528,10 +528,10 @@ namespace PIIMasker
             }
             bool r = Shell.IsRunning();
             SetIcon(r);
-            Add(r ? "Server: running at 127.0.0.1:8765" : "Server: stopped", null);
+            Add(r ? "Server: running at 127.0.0.1:" + Install.Port : "Server: stopped", null);
             Add("Start PII Masker server", r ? (Action)null : StartServer);
             Add("Stop PII Masker server", r ? StopServer : (Action)null);
-            Add("Open PII Masker", r ? () => Shell.OpenUrl("http://127.0.0.1:8765/") : (Action)null);
+            Add("Open PII Masker", r ? () => Shell.OpenUrl(Install.Url) : (Action)null);
             menu.Items.Add(new ToolStripSeparator());
             switch (pluginState)
             {
@@ -576,8 +576,8 @@ namespace PIIMasker
                 ui.BeginInvoke((Action)(() =>
                 {
                     SetIcon(ok);
-                    if (ok) Shell.OpenUrl("http://127.0.0.1:8765/");
-                    else Notify("The server did not start", "Port 8765 may be in use. Open Logs > Server log in the tray menu to see why.", MessageBoxIcon.Warning);
+                    if (ok) Shell.OpenUrl(Install.Url);
+                    else Notify("The server did not start", "Open Logs > Server log in the tray menu to see why.", MessageBoxIcon.Warning);
                 }));
             });
         }
