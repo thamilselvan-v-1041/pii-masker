@@ -447,12 +447,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func setIcon(running: Bool) {
         guard let b = item.button else { return }
-        // Mask icon: filled = server running, outline = stopped. Sized like the other menu bar icons.
-        let size = NSImage.SymbolConfiguration(pointSize: 15, weight: .medium, scale: .large)
-        b.image = NSImage(systemSymbolName: running ? "theatermasks.fill" : "theatermasks",
-                          accessibilityDescription: running ? "PII Masker server running" : "PII Masker server stopped")?
-            .withSymbolConfiguration(size)
-        b.image?.isTemplate = true
+        // The PII Masker mask (macos/MaskShape.swift): filled = server running, outline = stopped.
+        // 16 pt high, so it sits inside the 22-24 pt menu bar like the other icons, with nothing cut off.
+        b.image = MaskShape.menuBarImage(filled: running)
+        b.image?.accessibilityDescription = running ? "PII Masker server running" : "PII Masker server stopped"
         b.imagePosition = .imageOnly
         b.toolTip = running ? "PII Masker server is running" : "PII Masker server is stopped"
     }

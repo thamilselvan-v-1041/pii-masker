@@ -13,10 +13,13 @@ VERSION="${VERSION:-1.0.0}"
 rm -rf "$BUILD"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/app" "$ROOT/releases"
 
 echo "[1/5] Compiling the app (Apple silicon + Intel)"
+# The app's startup code is top-level, which Swift allows only in main.swift when compiling several files.
+cp "$ROOT/macos/PIIMasker.swift" "$BUILD/main.swift"
 for arch in arm64 x86_64; do
   swiftc -O -swift-version 5 -target "$arch-apple-macos12.0" \
-    -o "$BUILD/PIIMasker-$arch" "$ROOT/macos/PIIMasker.swift"
+    -o "$BUILD/PIIMasker-$arch" "$BUILD/main.swift" "$ROOT/macos/MaskShape.swift"
 done
+rm -f "$BUILD/main.swift"
 lipo -create -output "$APP/Contents/MacOS/PIIMasker" "$BUILD/PIIMasker-arm64" "$BUILD/PIIMasker-x86_64"
 rm -f "$BUILD"/PIIMasker-*
 

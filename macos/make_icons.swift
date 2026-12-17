@@ -1,16 +1,12 @@
-// Renders every PII Masker icon from one source, the "theatermasks" symbol used in the Mac menu bar,
-// so the app, plugin, web page and Windows tray all show the same mask.
-// Run from the repo root:  swift macos/make_icons.swift
+// Renders every PII Masker icon from one shape, MaskShape (macos/MaskShape.swift), which the Mac menu bar
+// also draws, so the app, plugin, web page and Windows tray all show the same single mask.
+// Run from the repo root:
+//   macos/make_icons.sh
 import AppKit
+
 
 let blue1 = NSColor(calibratedRed: 0.20, green: 0.45, blue: 0.95, alpha: 1)
 let blue2 = NSColor(calibratedRed: 0.10, green: 0.25, blue: 0.70, alpha: 1)
-
-func symbol(_ name: String, _ size: CGFloat, _ color: NSColor) -> NSImage {
-    let cfg = NSImage.SymbolConfiguration(pointSize: size, weight: .semibold)
-        .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
-    return NSImage(systemSymbolName: name, accessibilityDescription: nil)!.withSymbolConfiguration(cfg)!
-}
 
 func png(_ px: Int, _ draw: (CGRect) -> Void) -> Data {
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8,
@@ -23,25 +19,23 @@ func png(_ px: Int, _ draw: (CGRect) -> Void) -> Data {
     return rep.representation(using: .png, properties: [:])!
 }
 
-func centered(_ img: NSImage, in r: CGRect, scale: CGFloat) {
-    let s = img.size, k = min(r.width * scale / s.width, r.height * scale / s.height)
-    let w = s.width * k, h = s.height * k
-    img.draw(in: CGRect(x: r.midX - w / 2, y: r.midY - h / 2, width: w, height: h))
-}
-
 /// App icon: white mask on a blue rounded square.
 func appIcon(_ px: Int) -> Data {
     png(px) { r in
         let inset = r.width * 0.06, box = r.insetBy(dx: inset, dy: inset)
         let path = NSBezierPath(roundedRect: box, xRadius: box.width * 0.22, yRadius: box.width * 0.22)
         NSGradient(starting: blue1, ending: blue2)!.draw(in: path, angle: -90)
-        centered(symbol("theatermasks.fill", 512, .white), in: box, scale: 0.68)
+        NSColor.white.setFill()
+        MaskShape.path(in: box.insetBy(dx: box.width * 0.15, dy: box.width * 0.15)).fill()
     }
 }
 
-/// Plain mask for small places (tray, favicon): filled blue = running, grey outline = stopped.
-func plain(_ px: Int, _ name: String, _ color: NSColor) -> Data {
-    png(px) { r in centered(symbol(name, 256, color), in: r, scale: 0.96) }
+/// Plain mask for the Windows tray: filled blue = running, grey outline = stopped.
+func plain(_ px: Int, filled: Bool, _ color: NSColor) -> Data {
+    png(px) { r in
+        let path = MaskShape.path(in: r.insetBy(dx: 1, dy: 1))
+        if filled { color.setFill(); path.fill() } else { color.setStroke(); path.lineWidth = CGFloat(px) / 14; path.stroke() }
+    }
 }
 
 func write(_ data: Data, _ path: String) {
@@ -67,5 +61,5 @@ let grey = NSColor(calibratedWhite: 0.45, alpha: 1)
 write(appIcon(1024), "claude-plugin/plugins/pii-masker/.claude-plugin/icon.png")   // plugin + Mac app icon (build_dmg.sh)
 write(appIcon(256), "pii_masker/web/icon.png")                                     // web page logo + browser tab
 ico([16, 24, 32, 48, 64, 128, 256], appIcon, "windows/app.ico")                    // Windows exe + installer
-write(plain(32, "theatermasks.fill", blue2), "windows/tray-running.png")           // Windows tray: running
-write(plain(32, "theatermasks", grey), "windows/tray-stopped.png")                 // Windows tray: stopped
+write(plain(32, filled: true, blue2), "windows/tray-running.png")           // Windows tray: running
+write(plain(32, filled: false, grey), "windows/tray-stopped.png")                 // Windows tray: stopped
