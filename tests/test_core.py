@@ -168,3 +168,28 @@ def test_pdf_unmask_keeps_style_and_background(tmp_path):
     assert rep["resolved"] == 1 and len(page.get_drawings()) == 1  # no white patch over the background
     span = next(s for b in page.get_text("dict")["blocks"] for l in b.get("lines", []) for s in l["spans"] if "rahul" in s["text"])
     assert round(span["size"]) == 14 and span["color"] != 0 and abs(span["origin"][1] - 100) < 0.5
+
+
+def test_pdf_longer_value_moves_rest_of_line(tmp_path):
+    """A restored value longer than its placeholder pushes the rest of the line along: no text is printed over."""
+    import base64
+    import re
+    import fitz
+    from pii_masker.pipeline import mask_file, unmask_file
+    from pii_masker.vault import Vault
+    from pii_masker.detect import Settings
+
+    vault, st = Vault(tmp_path / "v.bin", base64.urlsafe_b64encode(os.urandom(32))), Settings(use_ner=False)
+    email = "kavya.raghunathan.longname@mailbox-example.in"
+    d = fitz.open(); d.new_page().insert_text((72, 72), f"Please email {email} today.", fontsize=11)
+    masked, _ = mask_file(d.tobytes(), "a.pdf", vault, st)
+    token = re.search(r"EML_[A-Z0-9]{9}", fitz.open(stream=masked)[0].get_text()).group(0)
+    d = fitz.open(); d.new_page().insert_text((72, 90), f"Please email {token} today about the renewal.", fontsize=11)
+    real, rep = unmask_file(d.tobytes(), "b.pdf", vault, st)
+    page = fitz.open(stream=real)[0]
+    words = page.get_text("words")
+    assert rep["resolved"] == 1
+    assert " ".join(w[4] for w in words) == f"Please email {email} today about the renewal."
+    rects = [fitz.Rect(w[:4]) for w in words]
+    assert not any((rects[i] & rects[j]).get_area() > 0.5 for i in range(len(rects)) for j in range(i + 1, len(rects)))
+    assert max(w[2] for w in words) <= page.rect.width

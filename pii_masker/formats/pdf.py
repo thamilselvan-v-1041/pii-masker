@@ -40,8 +40,11 @@ def _style_at(spans: list[dict], rect: fitz.Rect) -> dict:
         a = (fitz.Rect(sp["bbox"]) & rect).get_area()
         if a > area:
             best, area = sp, a
-    if best is None:
-        return {}
+    return _style(best) if best is not None else {}
+
+
+def _style(best: dict) -> dict:
+    """Size, colour, closest base-14 font and baseline of a text span."""
     name, flags = best.get("font", "").lower(), best.get("flags", 0)
     family = "mono" if flags & 8 or any(k in name for k in ("courier", "mono", "consol")) else \
              "serif" if flags & 4 or any(k in name for k in ("times", "serif", "georgia", "garamond", "cambria")) and "sans" not in name else "sans"
@@ -121,6 +124,117 @@ def _whole_words(page: fitz.Page, rect: fitz.Rect, words) -> bool:
     return True
 
 
+def _vertical_overlap(a: fitz.Rect, b: fitz.Rect) -> float:
+    return min(a.y1, b.y1) - max(a.y0, b.y0)
+
+
+def _char_in(cb: fitz.Rect, r: fitz.Rect) -> bool:
+    cx, cy = (cb.x0 + cb.x1) / 2, (cb.y0 + cb.y1) / 2
+    return r.x0 - 0.5 <= cx <= r.x1 + 0.5 and r.y0 - 0.5 <= cy <= r.y1 + 0.5
+
+
+def _line_limit(page: fitz.Page, lb: fitz.Rect, words, drawings) -> float:
+    """Right edge a rewritten line may reach: the next text, rule or box edge on its right, else the page margin."""
+    cands = [page.rect.x1 - 18]
+    for w in words:
+        if w[0] >= lb.x1 - 0.5 and _vertical_overlap(fitz.Rect(w[:4]), lb) > 0.5 * lb.height:
+            cands.append(w[0] - 3)
+    for d in drawings:
+        r = d["rect"]
+        if _vertical_overlap(r, lb) <= 0 and not (r.height < 0.5 and r.y0 <= lb.y1 and r.y1 >= lb.y0):
+            continue
+        if r.x0 >= lb.x1 - 0.5:
+            cands.append(r.x0 - 2)  # a column rule or box to the right
+        elif r.x0 <= lb.x0 + 0.5 and r.x1 >= lb.x1 - 0.5 and r.width < page.rect.width * 0.95 and r.height >= lb.height * 0.8:
+            cands.append(r.x1 - 3)  # the cell / panel the line sits in
+    return max(lb.x1, min(cands))
+
+
+def _rewrite_lines(page: fitz.Page, placements: list) -> list:
+    """Replace values by rewriting the rest of each affected line, so text after a longer or shorter value moves
+    along instead of being overprinted or left with a gap. Every piece keeps its own size, colour and font style;
+    if the line no longer fits before the next column / box edge / margin, its rewritten part is scaled down (to 70%
+    at most). Returns the placements that are not on a normal text line (handled one by one by the caller)."""
+    raw = page.get_text("rawdict")
+    words = page.get_text("words")
+    drawings = None
+    left = list(placements)
+    jobs = []
+    for b in raw["blocks"]:
+        for ln in b.get("lines", []):
+            if ln.get("dir", (1, 0)) != (1, 0):
+                continue  # rotated text: one by one
+            chars = [(c["c"], fitz.Rect(c["bbox"]), sp) for sp in ln["spans"] for c in sp.get("chars", [])]
+            mine = [p for p in left if any(_char_in(cb, p[0]) for _, cb, _ in chars)]
+            if not mine:
+                continue
+            left = [p for p in left if p not in mine]
+            mine.sort(key=lambda p: p[0].x0)
+            start = mine[0][0].x0
+            tail = [c for c in chars if (c[1].x0 + c[1].x1) / 2 >= start - 0.5]
+            # pieces: [text, span, original x, width of the value it replaces (None for ordinary text)]
+            runs, done, prev = [], set(), None
+            for ch, cb, sp in tail:
+                hit = next((k for k, (r, _) in enumerate(mine) if _char_in(cb, r)), None)
+                if hit is not None:
+                    if hit not in done:
+                        done.add(hit)
+                        r = mine[hit][0]
+                        runs.append([mine[hit][1], sp, r.x0, r.width])
+                    prev = None
+                    continue
+                gap = prev is not None and cb.x0 - prev.x1 > 0.25 * (sp.get("size") or 10)
+                if runs and runs[-1][1] is sp and runs[-1][3] is None and not gap:
+                    runs[-1][0] += ch
+                else:
+                    runs.append([ch, sp, cb.x0, None])
+                prev = cb
+            area = fitz.Rect(start, min(c[1].y0 for c in tail), max(c[1].x1 for c in tail), max(c[1].y1 for c in tail))
+            if drawings is None:
+                drawings = page.get_drawings()
+            jobs.append((area, runs, _line_limit(page, fitz.Rect(ln["bbox"]), words, drawings)))
+    for area, _, _ in jobs:
+        h = area.height
+        page.add_redact_annot(fitz.Rect(area.x0 + 0.2, area.y0 + h * 0.15, area.x1 + 0.2, area.y1 - h * 0.15), fill=False)
+    return jobs, left
+
+
+def _font_kw(text: str, fontname: str) -> dict:
+    if _latin(text):
+        return {"fontname": fontname}
+    ufile = _unicode_font()
+    return {"fontname": "uni", "fontfile": ufile} if ufile else {"fontname": "china-s"}
+
+
+def _text_width(text: str, kw: dict, size: float) -> float:
+    try:
+        if "fontfile" in kw:
+            return fitz.Font(fontfile=kw["fontfile"]).text_length(text, fontsize=size)
+        return fitz.get_text_length(text, fontname=kw["fontname"], fontsize=size)
+    except Exception:  # noqa: BLE001
+        return fitz.get_text_length(text, fontname=FONT, fontsize=size)
+
+
+def _draw_lines(page: fitz.Page, jobs: list) -> None:
+    for area, runs, limit in jobs:
+        # each piece keeps its original position, moved by how much wider/narrower the values before it became
+        pieces, delta = [], 0.0
+        for text, sp, x, old in runs:
+            st = _style(sp)
+            kw = _font_kw(text, st["fontname"])
+            w = _text_width(text, kw, st["size"])
+            pieces.append((text, st, kw, x + delta, w))
+            if old is not None:
+                delta += w - old
+        start = area.x0
+        right = max((x + w for _, _, _, x, w in pieces), default=start)
+        scale = 1.0 if right <= limit or right <= start else max(0.7, (limit - start) / (right - start))
+        for text, st, kw, x, w in pieces:
+            if text.strip():
+                page.insert_text(fitz.Point(start + (x - start) * scale, st["baseline"]), text,
+                                 fontsize=st["size"] * scale, color=st["color"], **kw)
+
+
 class PDFHandler(Handler):
     exts = (".pdf",)
     label = "PDF"
@@ -177,6 +291,7 @@ class PDFHandler(Handler):
                     if any(r.intersects(p[0]) and (r & p[0]).get_area() > 0.6 * r.get_area() for p in placements):
                         continue
                     placements.append((r, new))
+            jobs, placements = _rewrite_lines(page, placements)
             spans = [sp for b in page.get_text("dict")["blocks"] for ln in b.get("lines", []) for sp in ln["spans"]]
             styles = [_style_at(spans, r) for r, _ in placements]
             for (r, _), st in zip(placements, styles):
@@ -187,6 +302,7 @@ class PDFHandler(Handler):
                 shrink = fitz.Rect(r.x0 + 0.4, r.y0 + r.height * 0.15, r.x1 - 0.4, r.y1 - r.height * 0.15)
                 page.add_redact_annot(shrink, fill=False)  # no fill: backgrounds, shading and boxes stay as they were
             page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE, graphics=fitz.PDF_REDACT_LINE_ART_NONE)
+            _draw_lines(page, jobs)
             for (r, new), st in zip(placements, styles):
                 ufile = None if _latin(new) else _unicode_font()
                 font = st.get("fontname", FONT) if _latin(new) else None
