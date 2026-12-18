@@ -115,6 +115,61 @@ function Do-Python {
 }
 
 # 3. Private environment (.venv) with the app's packages.
+# Progress for the PII Masker app (it reads these lines when running one step).
+function Progress($fraction, $text) {
+    if ($Quiet) { Write-Host ("@progress {0} {1}" -f ([string]::Format([System.Globalization.CultureInfo]::InvariantCulture, "{0:0.000}", $fraction)), $text) }
+    else { Write-Host -NoNewline ("`r  $text          ") }
+}
+
+# Download a file in 8 parallel pieces (much faster than one connection on slow networks), with progress.
+# Progress goes from $p0 to $p0+$span of the step. Returns $true when the whole file arrived.
+function Get-Parallel($url, $out, $label, $p0 = 0.0, $span = 1.0) {
+    Add-Type -AssemblyName System.Net.Http
+    $client = New-Object System.Net.Http.HttpClient
+    $client.Timeout = [TimeSpan]::FromMinutes(30)
+    $parts = @(); $tasks = @(); $streams = @()
+    try {
+        $head = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Head, $url)
+        $r = $client.SendAsync($head).GetAwaiter().GetResult()
+        $size = $r.Content.Headers.ContentLength
+        $final = $r.RequestMessage.RequestUri  # after redirects
+        if (-not $r.IsSuccessStatusCode -or -not $size -or $size -lt 4000000) {
+            Invoke-WebRequest $url -OutFile $out -UseBasicParsing; return (Test-Path $out)
+        }
+        $n = 8
+        for ($i = 0; $i -lt $n; $i++) {
+            $from = [long][math]::Floor($i * $size / $n); $to = [long][math]::Floor(($i + 1) * $size / $n) - 1
+            $req = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Get, $final)
+            $req.Headers.Range = New-Object System.Net.Http.Headers.RangeHeaderValue($from, $to)
+            $part = "$out.part$i"; $parts += $part
+            $fs = [System.IO.File]::Create($part); $streams += $fs
+            $resp = $client.SendAsync($req, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
+            if ([int]$resp.StatusCode -ne 206) { throw "no range support" }
+            $tasks += $resp.Content.CopyToAsync($fs)
+        }
+        $total = [math]::Floor($size / 1MB)
+        while (($tasks | Where-Object { -not $_.IsCompleted }).Count -gt 0) {
+            $have = ($streams | Measure-Object -Property Position -Sum).Sum
+            Progress ($p0 + $span * $have / $size) ("$label ({0} of {1} MB)" -f [math]::Floor($have / 1MB), $total)
+            Start-Sleep -Milliseconds 700
+        }
+        if ($tasks | Where-Object { $_.IsFaulted -or $_.IsCanceled }) { throw "download failed" }
+        foreach ($fs in $streams) { $fs.Dispose() }; $streams = @()
+        $o = [System.IO.File]::Create($out)
+        try { foreach ($part in $parts) { $in = [System.IO.File]::OpenRead($part); $in.CopyTo($o); $in.Dispose() } } finally { $o.Dispose() }
+        if ((Get-Item $out).Length -ne $size) { throw "incomplete download" }
+        if (-not $Quiet) { Write-Host "" }
+        return $true
+    } catch {
+        if (Test-Path $out) { Remove-Item -Force $out -ErrorAction SilentlyContinue }
+        return $false
+    } finally {
+        foreach ($fs in $streams) { $fs.Dispose() }
+        foreach ($part in $parts) { if (Test-Path $part) { Remove-Item -Force $part -ErrorAction SilentlyContinue } }
+        $client.Dispose()
+    }
+}
+
 function Get-ReqHash {
     $text = [System.IO.File]::ReadAllText((Join-Path $script:AppDir "requirements.txt")) -replace "`r", ""
     $sha = [System.Security.Cryptography.SHA256]::Create()
@@ -144,8 +199,10 @@ function Install-Bundle($m) {
     $pk = Join-Path $tools "packages"; $zip = Join-Path $tools "packages.zip"
     $new = Join-Path $script:AppDir ".venv.new"; $old = Join-Path $script:AppDir ".venv.old"
     foreach ($d in @($pk, $zip, $new)) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
+    Progress 0.02 "Downloading Python packages…"
+    $got = Get-Parallel $BundleUrl $zip "Downloading Python packages" 0.02 0.68
     try {
-        Invoke-WebRequest $BundleUrl -OutFile $zip -UseBasicParsing
+        if (-not $got) { throw "download failed" }
         Expand-Archive $zip -DestinationPath $pk -Force
     } catch { foreach ($d in @($pk, $zip)) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }; return $false }
     Remove-Item -Force $zip
@@ -153,11 +210,20 @@ function Install-Bundle($m) {
     if (-not (Test-Path $sumFile) -or (Get-Content $sumFile -Raw).Trim() -ne $want) {  # not rebuilt yet
         Remove-Item -Recurse -Force $pk; return $false
     }
+    # the name model, from spaCy's own releases on GitHub (only the one in use; kept in .tools\models for updates)
+    $models = Join-Path $tools "models"
+    New-Item -ItemType Directory -Force $models | Out-Null
+    $mw = Join-Path $models "$m-$SpacyModelsVersion-py3-none-any.whl"
+    if (-not (Test-Path $mw)) {
+        $got = Get-Parallel "https://github.com/explosion/spacy-models/releases/download/$m-$SpacyModelsVersion/$m-$SpacyModelsVersion-py3-none-any.whl" $mw "Downloading the name model" 0.70 0.25
+        if (-not $got) { Remove-Item -Recurse -Force $pk; return $false }
+    }
+    Progress 0.97 "Installing…"
     $ok = $false
     & $uv venv -q --seed --relocatable --python $py $new 2>$null | Out-Null
     if ($LASTEXITCODE -eq 0) {
         $npy = Join-Path $new "Scripts\python.exe"
-        & $uv pip install -q --python $npy --no-index --find-links $pk -r requirements.txt $m | Out-Null
+        & $uv pip install -q --python $npy --no-index --find-links $pk --find-links $models -r requirements.txt $m | Out-Null
         if ($LASTEXITCODE -eq 0) {
             & $npy -c "import fitz, spacy, fastapi, $m" 2>$null | Out-Null
             $ok = ($LASTEXITCODE -eq 0)

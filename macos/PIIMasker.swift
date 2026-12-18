@@ -186,6 +186,14 @@ final class InstallerWindow: NSWindowController {
     }
 
     /// Shows "Step n of 6: text" and moves the bar (call from any thread).
+    func showProgress(_ n: Int, _ fraction: Double, _ text: String) {
+        DispatchQueue.main.async {
+            self.progress.doubleValue = Double(n - 1) + fraction
+            self.status.textColor = .labelColor
+            self.status.stringValue = "Step \(n) of \(Int(self.total)): \(text)"
+        }
+    }
+
     func show(_ n: Int, _ text: String) {
         DispatchQueue.main.async {
             self.progress.doubleValue = Double(n - 1)
@@ -240,9 +248,22 @@ final class InstallerWindow: NSWindowController {
     }
 
     /// Runs one install.sh step; returns its exit code and the script's own error line, if any.
-    func script(_ name: String, in dir: URL) -> (Int32, String?) {
-        var text = ""
-        let rc = run("./install.sh", ["--step", name], in: dir) { text += $0 }
+    /// "@progress FRACTION TEXT" lines from the script move the bar within step `n` and replace its text.
+    func script(_ name: String, in dir: URL, step n: Int? = nil) -> (Int32, String?) {
+        var text = "", pending = ""
+        let rc = run("./install.sh", ["--step", name], in: dir) { chunk in
+            pending += chunk
+            while let nl = pending.firstIndex(of: "\n") {
+                let line = String(pending[..<nl]); pending = String(pending[pending.index(after: nl)...])
+                if line.hasPrefix("@progress "), let n {
+                    let parts = line.split(separator: " ", maxSplits: 2).map(String.init)
+                    if parts.count == 3, let f = Double(parts[1]) { self.showProgress(n, min(max(f, 0), 1), parts[2]) }
+                } else {
+                    text += line + "\n"
+                }
+            }
+        }
+        text += pending
         output += "\n== \(name)\n" + text
         let err = text.split(separator: "\n").last { $0.hasPrefix("Error:") }
             .map { $0.replacingOccurrences(of: "Error: ", with: "") }
@@ -271,14 +292,14 @@ final class InstallerWindow: NSWindowController {
         let steps: [(String, String, String)] = [
             ("python", "Checking Python…",
              "Python 3.10 or newer is needed and could not be set up. Install it from python.org, then try again."),
-            ("packages", "Downloading and installing packages and the name model (about 100 MB, the first time only)…",
+            ("packages", "Downloading packages and the name model (the first time only)…",
              "Could not install the Python packages PII Masker needs. Check your internet connection, then try again."),
             ("model", "Checking the name-detection model…",
              "Could not download the name-detection model. Check your internet connection, then try again."),
         ]
         for (i, (name, text, help)) in steps.enumerated() {
             show(i + 2, text)
-            let (rc, err) = script(name, in: dir)
+            let (rc, err) = script(name, in: dir, step: i + 2)
             if rc != 0 { return finish(help + (err.map { "\n(\($0))" } ?? "")) }
         }
 

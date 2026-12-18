@@ -185,7 +185,7 @@ namespace PIIMasker
         readonly FlowLayoutPanel folderRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
         readonly Label folderLabel = new Label { AutoSize = true, Padding = new Padding(0, 6, 0, 0) };
         readonly Button change = new Button { Text = "Change…", AutoSize = true };
-        readonly ProgressBar progress = new ProgressBar { Width = 420, Height = 16, Minimum = 0, Maximum = 6, Visible = false };
+        readonly ProgressBar progress = new ProgressBar { Width = 420, Height = 16, Minimum = 0, Maximum = 600, Visible = false };
         readonly Button installButton = new Button { Text = "Install", AutoSize = true };
         readonly Button closeButton = new Button { Text = "Cancel", AutoSize = true };
         readonly StringBuilder output = new StringBuilder();
@@ -228,7 +228,14 @@ namespace PIIMasker
         /// Shows "Step n of 6: text" and moves the bar (call from any thread).
         void Step(int n, string text)
         {
-            Ui(() => { progress.Value = n - 1; status.ForeColor = SystemColors.ControlText; status.Text = "Step " + n + " of 6: " + text; });
+            Ui(() => { progress.Value = (n - 1) * 100; status.ForeColor = SystemColors.ControlText; status.Text = "Step " + n + " of 6: " + text; });
+        }
+
+        /// Moves the bar within step n ("@progress FRACTION TEXT" lines from install.ps1) and shows the text.
+        void StepProgress(int n, double fraction, string text)
+        {
+            int v = (int)Math.Round((n - 1 + Math.Max(0, Math.Min(1, fraction))) * 100);
+            Ui(() => { progress.Value = Math.Min(600, v); status.ForeColor = SystemColors.ControlText; status.Text = "Step " + n + " of 6: " + text; });
         }
 
         void ChangeFolder()
@@ -270,10 +277,21 @@ namespace PIIMasker
         }
 
         /// Runs one install.ps1 step; returns its exit code and the script's own error line, if any.
-        int Script(string name, string dir, out string err)
+        int Script(string name, string dir, out string err, int step = 0)
         {
             var text = new StringBuilder();
-            int rc = Shell.Run("install.ps1", "-Step " + name, dir, s => { lock (text) text.Append(s); });
+            int rc = Shell.Run("install.ps1", "-Step " + name, dir, s =>
+            {
+                if (s.StartsWith("@progress "))
+                {
+                    var parts = s.TrimEnd('\r', '\n').Split(new[] { ' ' }, 3);
+                    double f;
+                    if (step > 0 && parts.Length == 3 && double.TryParse(parts[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out f))
+                        StepProgress(step, f, parts[2]);
+                    return;
+                }
+                lock (text) text.Append(s);
+            });
             output.Append("\n== " + name + "\n" + text);
             err = text.ToString().Split('\n').Where(l => l.StartsWith("Error:")).Select(l => l.Substring(6).Trim()).LastOrDefault();
             return rc;
@@ -300,14 +318,14 @@ namespace PIIMasker
             var steps = new[]
             {
                 new[] { "python", "Checking Python…", "Python 3.10 or newer is needed and could not be set up. Install it from python.org, then try again." },
-                new[] { "packages", "Downloading and installing packages and the name model (about 100 MB, the first time only)…", "Could not install the Python packages PII Masker needs. Check your internet connection, then try again." },
+                new[] { "packages", "Downloading packages and the name model (the first time only)…", "Could not install the Python packages PII Masker needs. Check your internet connection, then try again." },
                 new[] { "model", "Checking the name-detection model…", "Could not download the name-detection model. Check your internet connection, then try again." },
             };
             for (int i = 0; i < steps.Length; i++)
             {
                 Step(i + 2, steps[i][1]);
                 string err;
-                if (Script(steps[i][0], dir, out err) != 0) { Finish(steps[i][2] + (err != null ? "\n(" + err + ")" : "")); return; }
+                if (Script(steps[i][0], dir, out err, i + 2) != 0) { Finish(steps[i][2] + (err != null ? "\n(" + err + ")" : "")); return; }
             }
 
             // 5. Claude Code: offer to install it when missing.
@@ -357,7 +375,7 @@ namespace PIIMasker
                 }
                 else
                 {
-                    progress.Value = 6;
+                    progress.Value = 600;
                     status.ForeColor = SystemColors.ControlText;
                     status.Text = "PII Masker is installed. Starting the server… Afterwards, start and stop it from the PII Masker icon in the system tray." +
                                   (notes.Count == 0 ? "" : "\n\n" + string.Join("\n", notes));

@@ -1,4 +1,4 @@
-# Bundles every Python package PII Masker needs (and the name models) into one file per platform, published on the
+# Bundles every Python package PII Masker needs into one file per platform, published on the
 # "packages" release. The installers download that one file from GitHub instead of ~60 files from PyPI, which is much
 # faster on networks where PyPI is slow. Rebuilt whenever requirements.txt changes.
 name: Package bundles
@@ -16,8 +16,6 @@ permissions:
 
 env:
   PYTHON: "3.12"
-  MODELS: "en_core_web_sm en_core_web_md"
-  MODELS_VERSION: "3.8.0"  # matches spacy>=3.8,<3.9 in requirements.txt
 
 jobs:
   bundle:
@@ -40,13 +38,9 @@ jobs:
       - name: Download wheels
         shell: bash
         run: |
-          models=""
-          for m in $MODELS; do
-            models="$models https://github.com/explosion/spacy-models/releases/download/$m-$MODELS_VERSION/$m-$MODELS_VERSION-py3-none-any.whl"
-          done
           python -m pip download -q -d wheels --only-binary=:all: \
             --platform "${{ matrix.platform }}" --python-version "$PYTHON" --implementation cp \
-            -r requirements.txt $models
+            -r requirements.txt   # the name model is downloaded separately, only the one in use
           python -c "import hashlib; print(hashlib.sha256(open('requirements.txt','rb').read().replace(b'\r\n', b'\n')).hexdigest())" > wheels/requirements.sha256
           ls wheels | wc -l; du -sh wheels
 

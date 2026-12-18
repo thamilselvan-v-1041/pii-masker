@@ -108,6 +108,39 @@ model_choice() {
   echo "${MODEL:-${saved:-en_core_web_md}}"
 }
 
+# Progress for the PII Masker app (it reads these lines); shown as text when run in a terminal.
+progress() {  # progress FRACTION TEXT
+  if [ -n "$ONLY" ]; then echo "@progress $1 $2"; else printf '\r  %s          ' "$2"; fi
+}
+
+# Download a file in 8 parallel pieces (much faster than one connection on slow networks), with progress.
+# pget URL FILE LABEL [FROM SPAN]: progress goes from FROM to FROM+SPAN of the step (default 0 to 1).
+# Falls back to one connection if the server does not tell the size.
+pget() {
+  local url="$1" out="$2" label="$3" p0="${4:-0}" span="${5:-1}" size n=8 i from to pids="" have mb total
+  size="$(curl -fsSLI "$url" 2>/dev/null | tr -d '\r' | awk 'tolower($1)=="content-length:" {v=$2} END {print v+0}')"
+  rm -f "$out" "$out".part*
+  if [ "${size:-0}" -lt 4000000 ]; then
+    curl -fsSL --retry 2 -o "$out" "$url"; return $?
+  fi
+  total=$((size / 1048576))
+  for i in $(seq 0 $((n - 1))); do
+    from=$((i * size / n)); to=$(((i + 1) * size / n - 1))
+    curl -fsSL --retry 3 -r "$from-$to" -o "$out.part$i" "$url" & pids="$pids $!"
+  done
+  while :; do
+    have=$(cat "$out".part* 2>/dev/null | wc -c | tr -d ' ')
+    mb=$((have / 1048576))
+    progress "$(awk "BEGIN {printf \"%.3f\", $p0 + $span * $have / $size}")" "$label ($mb of $total MB)"
+    kill -0 $pids 2>/dev/null || break
+    sleep 1
+  done
+  for i in $pids; do wait "$i" || { rm -f "$out".part*; return 1; }; done
+  for i in $(seq 0 $((n - 1))); do cat "$out.part$i"; done > "$out"; rm -f "$out".part*
+  [ "$(wc -c < "$out" | tr -d ' ')" = "$size" ] || { rm -f "$out"; return 1; }
+  [ -n "$ONLY" ] || printf '\n'
+}
+
 req_hash() { tr -d '\r' < requirements.txt | shasum -a 256 | cut -d' ' -f1; }
 
 # Fast path: Python 3.12 and every package from GitHub (two downloads). Returns 1 to fall back to PyPI.
@@ -124,15 +157,24 @@ bundle_install() {
   local py; UV_PYTHON_INSTALL_DIR="$PWD/.tools/python" "$UV" python install -q 3.12 >/dev/null 2>&1 || return 1
   py="$(UV_PYTHON_INSTALL_DIR="$PWD/.tools/python" "$UV" python find 3.12 2>/dev/null)" || return 1
   rm -rf .tools/packages .tools/packages.tar.gz .venv.new; mkdir -p .tools/packages
-  if ! curl -fsSL --retry 2 -o .tools/packages.tar.gz "$BUNDLE_URL/packages-$plat.tar.gz" \
+  progress 0.02 "Downloading Python packages…"
+  if ! pget "$BUNDLE_URL/packages-$plat.tar.gz" .tools/packages.tar.gz "Downloading Python packages" 0.02 0.68 \
       || ! tar -xzf .tools/packages.tar.gz -C .tools/packages \
       || [ "$(cat .tools/packages/requirements.sha256 2>/dev/null)" != "$want" ]; then  # missing, or not rebuilt yet
     rm -rf .tools/packages .tools/packages.tar.gz; return 1
   fi
   rm -f .tools/packages.tar.gz
+  # the name model, from spaCy's own releases on GitHub (only the one in use; kept in .tools/models for updates)
+  local mw="$m-$SPACY_MODELS_VERSION-py3-none-any.whl"
+  mkdir -p .tools/models
+  if [ ! -s ".tools/models/$mw" ]; then
+    pget "https://github.com/explosion/spacy-models/releases/download/$m-$SPACY_MODELS_VERSION/$mw" ".tools/models/$mw" \
+      "Downloading the name model" 0.70 0.25 || { rm -rf .tools/packages; return 1; }
+  fi
+  progress 0.97 "Installing…"
   local rc=0
   "$UV" venv -q --seed --relocatable --python "$py" .venv.new >/dev/null 2>&1 \
-    && "$UV" pip install -q --python .venv.new/bin/python --no-index --find-links .tools/packages -r requirements.txt "$m" \
+    && "$UV" pip install -q --python .venv.new/bin/python --no-index --find-links .tools/packages --find-links .tools/models -r requirements.txt "$m" \
     && .venv.new/bin/python -c "import fitz, spacy, fastapi, $m" >/dev/null 2>&1 || rc=1
   rm -rf .tools/packages
   if [ $rc != 0 ]; then rm -rf .venv.new; return 1; fi
