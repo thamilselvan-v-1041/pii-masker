@@ -408,6 +408,29 @@ def create_app(data_dir: str | Path, port: int = 8765) -> FastAPI:
         return Response(data, media_type="application/zip",
                         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
 
+    @app.post("/api/versions/{vid}/open")
+    def open_in_app(vid: str):
+        """Open a stored file in its app on this computer (Word, Excel, PowerPoint…), so the full layout and design
+        show; the web preview is text only. The copy goes to the results folder, which AI sessions never read."""
+        from .api_v1 import _slug, _unique, _write_private
+
+        v, data = store.read_version(vid)
+        out_dir = Path(app.state.workspace["results"]) / _slug(store.project(v["project_id"])["name"])
+        target = out_dir / v["filename"]
+        if not (target.exists() and target.read_bytes() == data):  # reuse an identical copy; never overwrite another
+            target = _unique(target)
+            _write_private(target, data)
+        system = platform.system()
+        try:
+            if system == "Windows":
+                os.startfile(str(target))  # type: ignore[attr-defined]
+            else:
+                subprocess.Popen(["open" if system == "Darwin" else "xdg-open", str(target)])
+        except OSError as e:
+            raise StoreError(f"Could not open the file: {e}") from e
+        store._event(v["project_id"], "opened", f"{v['filename']} (v{v['no']}, {v['kind']})")
+        return {"ok": True}
+
     @app.post("/api/projects/{pid}/reveal")
     def reveal(pid: str):
         d = store.pdir(pid)

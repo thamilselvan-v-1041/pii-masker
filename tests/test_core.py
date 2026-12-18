@@ -145,3 +145,26 @@ def test_product_names_are_not_people_but_real_names_still_are(tmp_path):
         assert product in out, (product, out)
     for real in ("Ravi", "Subramanian", "Zia Rahman"):
         assert real not in out, (real, out)
+
+
+def test_pdf_unmask_keeps_style_and_background(tmp_path):
+    """A value restored in an AI-made PDF keeps the colour, size and baseline of its placeholder, and the background."""
+    import base64
+    import re
+    import fitz
+    from pii_masker.pipeline import mask_file, unmask_file
+    from pii_masker.vault import Vault
+    from pii_masker.detect import Settings
+
+    vault, st = Vault(tmp_path / "v.bin", base64.urlsafe_b64encode(os.urandom(32))), Settings(use_ner=False)
+    d = fitz.open(); d.new_page().insert_text((72, 72), "Mail rahul.menon@example-mail.com today.", fontsize=11)
+    masked, _ = mask_file(d.tobytes(), "a.pdf", vault, st)
+    token = re.search(r"EML_[A-Z0-9]{9}", fitz.open(stream=masked)[0].get_text()).group(0)
+    d = fitz.open(); p = d.new_page()
+    p.draw_rect(fitz.Rect(60, 60, 540, 140), color=(0.1, 0.3, 0.6), fill=(0.9, 0.93, 0.97))
+    p.insert_text((72, 100), "Email: " + token, fontsize=14, color=(0.12, 0.3, 0.6))
+    real, rep = unmask_file(d.tobytes(), "b.pdf", vault, st)
+    page = fitz.open(stream=real)[0]
+    assert rep["resolved"] == 1 and len(page.get_drawings()) == 1  # no white patch over the background
+    span = next(s for b in page.get_text("dict")["blocks"] for l in b.get("lines", []) for s in l["spans"] if "rahul" in s["text"])
+    assert round(span["size"]) == 14 and span["color"] != 0 and abs(span["origin"][1] - 100) < 0.5

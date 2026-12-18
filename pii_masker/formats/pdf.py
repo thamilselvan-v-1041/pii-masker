@@ -17,11 +17,39 @@ from .base import Handler, Result
 FONT = "helv"
 
 
-def _fit(rect: fitz.Rect, text: str) -> float:
+def _fit(rect: fitz.Rect, text: str, size: float | None = None, fontname: str = FONT) -> float:
     """Original font size, shrunk to fit the old width, but never below 70% (readability)."""
-    w1 = fitz.get_text_length(text, fontname=FONT, fontsize=1) or 1
-    orig = rect.height * 0.78
+    try:
+        w1 = fitz.get_text_length(text, fontname=fontname, fontsize=1) or 1
+    except Exception:  # noqa: BLE001
+        w1 = fitz.get_text_length(text, fontname=FONT, fontsize=1) or 1
+    orig = size or rect.height * 0.78
     return max(3.0, min(orig, max((rect.width + 2) / w1, orig * 0.7)))
+
+
+# Base-14 fonts by family and style, so a replaced value keeps the look of the text it replaces.
+_BASE14 = {("sans", False, False): "helv", ("sans", True, False): "hebo", ("sans", False, True): "heit", ("sans", True, True): "hebi",
+           ("serif", False, False): "tiro", ("serif", True, False): "tibo", ("serif", False, True): "tiit", ("serif", True, True): "tibi",
+           ("mono", False, False): "cour", ("mono", True, False): "cobo", ("mono", False, True): "coit", ("mono", True, True): "cobi"}
+
+
+def _style_at(spans: list[dict], rect: fitz.Rect) -> dict:
+    """Size, colour, font and baseline of the text under `rect` (taken before it is redacted)."""
+    best, area = None, 0.0
+    for sp in spans:
+        a = (fitz.Rect(sp["bbox"]) & rect).get_area()
+        if a > area:
+            best, area = sp, a
+    if best is None:
+        return {}
+    name, flags = best.get("font", "").lower(), best.get("flags", 0)
+    family = "mono" if flags & 8 or any(k in name for k in ("courier", "mono", "consol")) else \
+             "serif" if flags & 4 or any(k in name for k in ("times", "serif", "georgia", "garamond", "cambria")) and "sans" not in name else "sans"
+    bold = bool(flags & 16) or any(k in name for k in ("bold", "black", "heavy", "semibold"))
+    italic = bool(flags & 2) or "italic" in name or "oblique" in name
+    c = best.get("color", 0)
+    return {"size": best.get("size"), "color": ((c >> 16 & 255) / 255, (c >> 8 & 255) / 255, (c & 255) / 255),
+            "fontname": _BASE14[(family, bold, italic)], "baseline": best.get("origin", (0, None))[1]}
 
 
 _ASCII_PUNCT = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201c": '"', "\u201d": '"', "\u201e": '"',
@@ -149,15 +177,23 @@ class PDFHandler(Handler):
                     if any(r.intersects(p[0]) and (r & p[0]).get_area() > 0.6 * r.get_area() for p in placements):
                         continue
                     placements.append((r, new))
+            spans = [sp for b in page.get_text("dict")["blocks"] for ln in b.get("lines", []) for sp in ln["spans"]]
+            styles = [_style_at(spans, r) for r, _ in placements]
+            for (r, _), st in zip(placements, styles):
+                # room on the line: up to the next word on the right, else the page margin
+                nxt = [w[0] for w in words if w[0] >= r.x1 - 0.5 and min(w[3], r.y1) - max(w[1], r.y0) > 0.5 * r.height]
+                st["room"] = fitz.Rect(r.x0, r.y0, max(r.x1, (min(nxt) - 3) if nxt else page.rect.x1 - 36), r.y1)
             for r, _ in placements:
                 shrink = fitz.Rect(r.x0 + 0.4, r.y0 + r.height * 0.15, r.x1 - 0.4, r.y1 - r.height * 0.15)
-                page.add_redact_annot(shrink, fill=(1, 1, 1))
+                page.add_redact_annot(shrink, fill=False)  # no fill: backgrounds, shading and boxes stay as they were
             page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE, graphics=fitz.PDF_REDACT_LINE_ART_NONE)
-            for r, new in placements:
+            for (r, new), st in zip(placements, styles):
                 ufile = None if _latin(new) else _unicode_font()
-                kw = {"fontname": "uni", "fontfile": ufile} if ufile else {"fontname": FONT if _latin(new) else "china-s"}
-                fs = _fit(r, new)
-                page.insert_text(fitz.Point(r.x0, r.y1 - r.height * 0.22), new, fontsize=fs, color=(0, 0, 0), **kw)
+                font = st.get("fontname", FONT) if _latin(new) else None
+                kw = {"fontname": "uni", "fontfile": ufile} if ufile else {"fontname": font or "china-s"}
+                fs = _fit(st.get("room", r), new, st.get("size"), font or FONT)
+                y = st.get("baseline") or r.y1 - r.height * 0.22
+                page.insert_text(fitz.Point(r.x0, y), new, fontsize=fs, color=st.get("color", (0, 0, 0)), **kw)
         if not_found:
             warnings.append(f"{not_found} value(s) could not be located on the page layout; the leak check below confirms the result.")
 

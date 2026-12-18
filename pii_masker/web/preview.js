@@ -353,6 +353,15 @@
     $("#pvKind").className = `kind ${base.version.kind}`;
     document.title = `Preview · ${base.version.filename}`;
     versions(base);
+    const appName = ({ docx: "Word", docm: "Word", rtf: "Word", xlsx: "Excel", xlsm: "Excel", csv: "Excel", tsv: "Excel",
+    pptx: "PowerPoint", pptm: "PowerPoint", pdf: "PDF viewer", html: "browser", htm: "browser", eml: "Mail",
+    txt: "text editor", text: "text editor", log: "text editor", md: "text editor", markdown: "text editor",
+    json: "text editor", xml: "text editor" })[(base.version.filename.split(".").pop() || "").toLowerCase()] || "app";
+    $("#pvOpen").textContent = `Open in ${appName}`;
+    $("#pvOpen").onclick = async () => {
+      try { await api(`/api/versions/${VID}/open`, false, {}); toast(`Opening in ${appName}…`, "ok"); }
+      catch (e) { toast(e.message, "bad"); }
+    };
     $("#pvDownload").onclick = async () => {
       const res = await api(`/api/versions/${VID}/download`, true);
       const a = document.createElement("a"); a.href = URL.createObjectURL(await res.blob()); a.download = base.version.filename; a.click();

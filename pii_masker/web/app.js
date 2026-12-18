@@ -200,12 +200,19 @@
   const extOf = (n) => { const e = (n.split(".").pop() || "").toLowerCase(); return ["xlsx", "xlsm", "csv", "tsv", "docx", "docm", "pptx", "pptm", "pdf"].includes(e) ? e : "other"; };
   state.open = new Set();
 
+  // App that opens a file with its full layout and design (the web preview is text only).
+  const appFor = (n) => ({ docx: "Word", docm: "Word", rtf: "Word", xlsx: "Excel", xlsm: "Excel", csv: "Excel", tsv: "Excel",
+    pptx: "PowerPoint", pptm: "PowerPoint", pdf: "PDF viewer", html: "browser", htm: "browser", eml: "Mail",
+    txt: "text editor", text: "text editor", log: "text editor", md: "text editor", markdown: "text editor",
+    json: "text editor", xml: "text editor" })[(n.split(".").pop() || "").toLowerCase()] || "app";
+
   function rowFor(v, label) {
     return `<div class="doc-row"><span class="arrow">↳</span>
       <div><div class="rn"><span class="kind ${v.kind}">${esc(label)}</span> <span class="fname">${esc(v.filename)}</span></div>
         <div class="doc-sub">${statusOf(v)}</div></div>
       <div class="doc-acts">
-        <button class="btn small" data-act="preview" data-v="${v.id}">Preview</button>
+        <button class="btn small" data-act="preview" data-v="${v.id}" title="Text-only preview">Preview</button>
+        <button class="btn small" data-act="openApp" data-v="${v.id}" title="See the full layout and design">Open in ${appFor(v.filename)}</button>
         ${v.report ? `<button class="btn small" data-act="report" data-v="${v.id}">Report</button>` : ""}
         <button class="btn small ${v.kind === "unmasked" ? "primary" : ""}" data-act="download" data-v="${v.id}">⬇ ${v.kind === "unmasked" ? "Unmasked file" : "Download"}</button>
       </div></div>`;
@@ -259,6 +266,7 @@
             <td class="when">${fmtTime(v.created)}</td>
             <td class="acts">
               <button class="btn small" data-act="preview">Preview</button>
+              <button class="btn small" data-act="openApp" title="Open in ${appFor(v.filename)} to see the full layout and design">Open</button>
               <button class="btn small" data-act="download">Download</button>
               <button class="btn small danger" data-act="trashVer" title="Move this version to trash">🗑</button>
             </td>
@@ -289,6 +297,9 @@
         const res = await api("GET", `/api/versions/${vid}/download`, undefined, true);
         const name = await saveBlob(res, ver.filename);
         toast(`Downloaded ${name}`, "ok");
+      } else if (act === "openApp") {
+        await api("POST", `/api/versions/${vid}/open`);
+        toast(`Opening ${ver.filename} in ${appFor(ver.filename)}…`, "ok");
       } else if (act === "preview") window.open(`/preview/${vid}`, "_blank");
       else if (act === "report") showReport(ver);
       else if (act === "prompt") {

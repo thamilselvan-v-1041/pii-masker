@@ -148,3 +148,24 @@ def test_bad_zip_reported(client):
     pid = client.post("/api/projects", json={"name": "z"}).json()["id"]
     r = client.post(f"/api/projects/{pid}/documents", files=[("files", ("x.zip", b"garbage", "application/zip"))]).json()
     assert r["errors"][0]["error"] == "Not a valid ZIP file."
+
+
+def test_open_in_app(client, monkeypatch):
+    """Open in app: copies the file to the results folder (never the masked workspace) and launches it; reuses identical copies."""
+    import subprocess
+
+    launched = []
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, *a, **k: launched.append(cmd))
+    monkeypatch.setattr(os, "startfile", lambda p: launched.append([p]), raising=False)
+    pid = client.post("/api/projects", json={"name": "Open test"}).json()["id"]
+    files = [("files", ("letter.docx", ALL["sample.docx"](), "application/octet-stream"))]
+    doc = client.post(f"/api/projects/{pid}/documents", files=files).json()["documents"][0]
+    vid = doc["versions"][0]["id"]
+    assert client.post(f"/api/versions/{vid}/open").json() == {"ok": True}
+    assert client.post(f"/api/versions/{vid}/open").json() == {"ok": True}
+    paths = {c[-1] for c in launched}
+    assert len(launched) == 2 and len(paths) == 1  # same file reused
+    path = paths.pop()
+    assert "results" in path and path.endswith(".docx") and os.path.getsize(path) > 0
+    assert client.post("/api/versions/nope/open").status_code in (400, 404)
+    assert TestClient(client.app).post(f"/api/versions/{vid}/open").status_code == 401  # web page token required
