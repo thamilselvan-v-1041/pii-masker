@@ -58,6 +58,8 @@ jobs:
           git add releases/PII-Masker-Setup.exe
           git diff --cached --quiet
           if ($LASTEXITCODE -ne 0) {
+            python tools/stamp_release.py windows   # Released time in README.md's Downloads table
+            git add README.md
             git commit -m "Build Windows installer"
             git pull --rebase origin main
             git push origin HEAD:main

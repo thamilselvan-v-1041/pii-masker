@@ -8,10 +8,10 @@ Personal data is found in English, Tamil and Hindi documents: Tamil and Hindi na
 
 ## Downloads
 
-| Operating system | Download |
-|---|---|
-| <img src="docs/apple.svg" width="20" height="20" alt="Apple"> **macOS** (12 or later) | [**PII-Masker.dmg**](https://github.com/thamilselvan-v-1041/pii-masker/raw/main/releases/PII-Masker.dmg) |
-| <img src="docs/windows.svg" width="20" height="20" alt="Windows"> **Windows** (10 / 11) | [**PII-Masker-Setup.exe**](https://github.com/thamilselvan-v-1041/pii-masker/raw/main/releases/PII-Masker-Setup.exe) |
+| Operating system | Download | Released |
+|---|---|---|
+| <img src="docs/apple.svg" width="20" height="20" alt="Apple"> **macOS** (12 or later) | [**PII-Masker.dmg**](https://github.com/thamilselvan-v-1041/pii-masker/raw/main/releases/PII-Masker.dmg) | 18 Dec 2026, 11:41 AM IST |
+| <img src="docs/windows.svg" width="20" height="20" alt="Windows"> **Windows** (10 / 11) | [**PII-Masker-Setup.exe**](https://github.com/thamilselvan-v-1041/pii-masker/raw/main/releases/PII-Masker-Setup.exe) | 18 Dec 2026, 11:36 AM IST |
 
 ## Requirements
 

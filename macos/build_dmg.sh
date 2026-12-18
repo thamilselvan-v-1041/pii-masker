@@ -80,3 +80,5 @@ rm -f "$DMG"
 hdiutil create -quiet -volname "PII Masker" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
 rm -rf "$STAGE"
 echo "Built $DMG ($(du -h "$DMG" | cut -f1 | tr -d ' '))"
+# Released time in README.md's Downloads table
+python3 "$(dirname "$0")/../tools/stamp_release.py" mac || echo "(README.md release time not updated)"
