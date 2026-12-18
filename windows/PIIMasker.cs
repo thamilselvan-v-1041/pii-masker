@@ -190,7 +190,7 @@ namespace PIIMasker
         readonly Button closeButton = new Button { Text = "Cancel", AutoSize = true };
         readonly StringBuilder output = new StringBuilder();
         readonly List<string> notes = new List<string>();
-        public Action OnDone;
+        public Action<bool> OnDone;   // true = installed successfully
         bool done;   // after a successful install the main button closes the window
 
         public InstallerForm()
@@ -359,14 +359,14 @@ namespace PIIMasker
                 {
                     progress.Value = 6;
                     status.ForeColor = SystemColors.ControlText;
-                    status.Text = "PII Masker is installed. Start the server from the PII Masker icon in the system tray." +
+                    status.Text = "PII Masker is installed. Starting the server… Afterwards, start and stop it from the PII Masker icon in the system tray." +
                                   (notes.Count == 0 ? "" : "\n\n" + string.Join("\n", notes));
-                    status.Height = notes.Count == 0 ? 40 : 100;
+                    status.Height = notes.Count == 0 ? 56 : 110;
                     installButton.Text = "Done"; installButton.Enabled = true;
                     done = true;
                     closeButton.Visible = false;
                 }
-                if (OnDone != null) OnDone();
+                if (OnDone != null) OnDone(error == null);
             });
         }
     }
@@ -554,7 +554,12 @@ namespace PIIMasker
 
         void ShowInstaller()
         {
-            if (installer == null || installer.IsDisposed) { installer = new InstallerForm(); installer.OnDone = () => RefreshState(true); }
+            if (installer == null || installer.IsDisposed) { installer = new InstallerForm(); installer.OnDone = ok =>
+            {
+                RefreshState(true);
+                // After a successful install, start the server once (it opens the web page); later starts are from the tray menu.
+                if (ok && !Shell.IsRunning()) StartServer();
+            }; }
             installer.Show();
             installer.Activate();
         }

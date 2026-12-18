@@ -27,14 +27,14 @@ Mask customer PII before giving files to Claude or ChatGPT, then restore the rea
 1. Open **PII-Masker.dmg** and drag **PII Masker** to **Applications**.
 2. Open PII Masker. The first time macOS may say it can't check the app: right-click it → **Open** → **Open**.
 3. Choose the install folder (default `~/pii-masker`) and click **Install**.
-4. Start the server from the **mask icon** in the menu bar.
+4. When the install finishes, the server starts and the web page opens. Later, start or stop it from the **mask icon** in the menu bar.
 
 ### Windows app (not yet tested on a real Windows PC)
 1. Run **PII-Masker-Setup.exe** (no admin rights needed). If SmartScreen warns: **More info** → **Run anyway**. Optional: desktop shortcut, start the tray icon at sign-in.
 2. PII Masker opens: choose the install folder and click **Install**.
-3. Start the server from the **mask icon** in the system tray (click **^** next to the clock if it is hidden).
+3. When the install finishes, the server starts and the web page opens. Later, start or stop it from the **mask icon** in the system tray (click **^** next to the clock if it is hidden).
 
-Both apps show one progress bar with the current step (copy files, Python, packages, name model, Claude Code, plugin). If a step fails, the message says why and **▶** shows the full log. If Claude Code is missing, you can install it or skip and add the plugin later from the icon menu. The install never starts the server: you start it from the icon.
+Both apps show one progress bar with the current step (copy files, Python, packages, name model, Claude Code, plugin). If a step fails, the message says why and **▶** shows the full log. If Claude Code is missing, you can install it or skip and add the plugin later from the icon menu.
 
 ## Menu bar / tray icon
 

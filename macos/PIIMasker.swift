@@ -121,7 +121,7 @@ final class InstallerWindow: NSWindowController {
     var folderRow = NSStackView()
     var output = ""             // everything the scripts printed in this run
     var notes: [String] = []    // non-fatal problems to mention at the end
-    var onDone: (() -> Void)?
+    var onDone: ((Bool) -> Void)?   // true = installed successfully
     let total = 6.0
 
     convenience init() {
@@ -322,14 +322,14 @@ final class InstallerWindow: NSWindowController {
             } else {
                 self.progress.doubleValue = self.total
                 self.status.textColor = .labelColor
-                self.status.stringValue = "PII Masker is installed. Start the server from the mask icon in the menu bar."
+                self.status.stringValue = "PII Masker is installed. Starting the server… Afterwards, start and stop it from the mask icon in the menu bar."
                     + (self.notes.isEmpty ? "" : "\n\n" + self.notes.joined(separator: "\n"))
                 self.installButton.title = "Done"; self.installButton.isEnabled = true
                 self.installButton.action = #selector(self.closeWindow)
                 self.closeButton.isHidden = true
             }
             self.fit()
-            self.onDone?()
+            self.onDone?(error == nil)
         }
     }
 }
@@ -410,7 +410,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DistributedNotificationCenter.default().addObserver(forName: showMenuNote, object: nil, queue: .main) { [weak self] _ in
             self?.reopen()
         }
-        // Installed: menu bar icon only (start the server from its menu). Not installed: the installer.
+        // Installed: menu bar icon only (start the server from its menu). Not installed: the installer, which starts the server once when done.
         if Install.isInstalled { refreshPlugin(); warnIfIconHidden() } else { showInstaller() }
     }
 
@@ -525,7 +525,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func showInstaller() {
         if installer == nil || installer?.window?.isVisible == false { installer = InstallerWindow() }
-        installer?.onDone = { [weak self] in self?.refreshPlugin() }
+        // After a successful install, start the server once (it opens the web page); later starts are from the menu.
+        installer?.onDone = { [weak self] ok in
+            self?.refreshPlugin()
+            if ok { DispatchQueue.global().async { if !isRunning() { DispatchQueue.main.async { self?.start() } } } }
+        }
         NSApp.activate(ignoringOtherApps: true)
         installer?.showWindow(nil)
         installer?.window?.makeKeyAndOrderFront(nil)
