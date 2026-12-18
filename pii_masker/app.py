@@ -298,10 +298,13 @@ def create_app(data_dir: str | Path, port: int = 8765) -> FastAPI:
 
     @app.get("/api/versions/{vid}/preview")
     def preview(vid: str, limit: int = 200_000):
+        from . import tokens as tk
+
         v, data = store.read_version(vid)
-        text = handler_for(v["filename"]).extract_text(data)
+        text = handler_for(v["filename"]).extract_text(data)[:limit + 1]
+        known = {e["token"] for e in store.entities(v["project_id"])}
         return {"filename": v["filename"], "kind": v["kind"], "text": text[:limit], "truncated": len(text) > limit,
-                "report": v["report"]}
+                "report": v["report"], "tokens": tk.find_all(text, known)}
 
     @app.get("/activity", response_class=HTMLResponse)
     def activity_page():
@@ -322,7 +325,7 @@ def create_app(data_dir: str | Path, port: int = 8765) -> FastAPI:
         ents = store.entities(v["project_id"])
         real = v["kind"] in ("original", "unmasked")
         pairs = sorted(((e["value"], e["token"]) for e in ents if not e["part"]), key=lambda x: -len(x[0])) if real else None
-        r = await _run(render, data, v["filename"], pairs)
+        r = await _run(render, data, v["filename"], pairs, {e["token"] for e in ents})
         siblings = [{"id": x["id"], "no": x["no"], "kind": x["kind"], "kind_label": x["kind_label"], "filename": x["filename"],
                      "note": x["note"] or "", "created": x["created"],
                      "masked": (x["report"] or {}).get("total") if x["kind"] == "masked" else None}

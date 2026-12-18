@@ -37,7 +37,7 @@ def unmask_file(data: bytes, filename: str, vault: Vault, settings: Settings) ->
     tr = UnmaskTransformer(vault)
     res = h.process(data, tr, settings)
     blob = h.all_text(res.data) if hasattr(h, "all_text") else h.extract_text(res.data)
-    leftover = sorted({m.group(0) for m in tk.TOKEN_RE.finditer(blob)})
+    leftover = sorted(set(tk.find_all(blob, {t for t in vault.tokens if not tk.is_legacy(t)})))
     report = {
         "mode": "unmask",
         "format": h.label,

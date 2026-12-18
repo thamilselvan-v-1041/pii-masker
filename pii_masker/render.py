@@ -11,7 +11,7 @@ import io
 
 from .formats import handler_for
 from .formats.text import decode
-from .tokens import TOKEN_RE
+from . import tokens as tk
 
 MAX_ROWS, MAX_COLS, MAX_PAGES = 5000, 80, 60
 
@@ -24,8 +24,9 @@ def _cell(v) -> str:
     return str(v)
 
 
-def render(data: bytes, filename: str, highlight_values: list[tuple[str, str]] | None = None) -> dict:
-    """highlight_values: (value, token) pairs to box on PDF pages when showing real values."""
+def render(data: bytes, filename: str, highlight_values: list[tuple[str, str]] | None = None, tokens=frozenset()) -> dict:
+    """highlight_values: (value, token) pairs to box on PDF pages when showing real values.
+    tokens: the project's current-format placeholders (found by lookup, they have no fixed shape)."""
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
     out = {"format": ext, "blocks": [], "truncated": False}
     b = out["blocks"]
@@ -92,7 +93,7 @@ def render(data: bytes, filename: str, highlight_values: list[tuple[str, str]] |
             pix = page.get_pixmap(dpi=110)
             text = page.get_text("text")
             boxes = []
-            for m in dict.fromkeys(m.group(0) for m in TOKEN_RE.finditer(text)):
+            for m in tk.find_all(text, tokens):
                 for r in page.search_for(m):
                     boxes.append({"x0": r.x0, "y0": r.y0, "x1": r.x1, "y1": r.y1, "token": m})
             low = text.casefold()
@@ -123,7 +124,8 @@ def render(data: bytes, filename: str, highlight_values: list[tuple[str, str]] |
 
 def entities_in(blob: str, entities: list[dict]) -> list[dict]:
     """Project vault entries whose token or value occurs in this text (for the side panel)."""
-    toks = {m.group(0).upper() for m in TOKEN_RE.finditer(blob)} if blob else set()
+    known = {e["token"] for e in entities if not tk.is_legacy(e["token"])}
+    toks = {t.upper() if tk.is_legacy(t) else t for t in tk.find_all(blob, known)} if blob else set()
     low = blob.casefold()
     out = []
     for e in entities:

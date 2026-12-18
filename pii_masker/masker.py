@@ -208,6 +208,9 @@ class MaskTransformer:
                 continue  # plain numbers (amounts) are not PII unless their column says so
             to_detect.append(i)
         detected = self.detector.detect_batch([units[i].text for i in to_detect])
+        # a placeholder already in the text (e.g. an AI result masked again) is never personal data
+        detected = [[sp for sp in spans if units[i].text[sp.start: sp.end].strip() not in self.vault.tokens]
+                    for i, spans in zip(to_detect, detected)]
         for i, spans in zip(to_detect, detected):
             u = units[i]
             if u.col_type and not spans:
@@ -303,7 +306,13 @@ class UnmaskTransformer:
         self.stats = UnmaskStats()
         self._by_prefix: dict[str, list[str]] = {}
         for t in vault.tokens:
-            self._by_prefix.setdefault(t.split("_")[0], []).append(t)
+            if tk.is_legacy(t):
+                self._by_prefix.setdefault(t.split("_")[0], []).append(t)
+        self._known = {t for t in vault.tokens if not tk.is_legacy(t)}
+        self._lower = tk.lower_map(self._known)
+        self._by_len: dict[int, list[str]] = {}
+        for t in self._known:
+            self._by_len.setdefault(len(t), []).append(t)
 
     def resolve(self, prefix: str, raw_body: str) -> tuple[str | None, str]:
         prefix = prefix.upper()
@@ -330,6 +339,19 @@ class UnmaskTransformer:
                     continue  # loose matches only count when they resolve
                 taken.append((s, e))
                 hits.append((s, e, m.group(0), token, how))
+        for s, e, raw, token, how in tk.find_new(text, self._known, self._lower):
+            if not any(s < te and ts < e for ts, te in taken):
+                hits.append((s, e, raw, token, how))
+                taken.append((s, e))
+        # one mistyped / swapped character: restored only when exactly one placeholder is that close
+        for m in tk.WORD_RE.finditer(text):
+            s, e, w = m.start(), m.end(), m.group(0)
+            if len(w) < 6 or any(s < te and ts < e for ts, te in taken) or not tk.looks_like_token(w):
+                continue
+            cands = [t for t in self._by_len.get(len(w), ()) if _near(t, w)]
+            if len(cands) == 1:
+                taken.append((s, e))
+                hits.append((s, e, w, cands[0], "repaired"))
         return sorted(hits)
 
     def _reps(self, text: str) -> list[Replacement]:

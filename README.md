@@ -2,7 +2,7 @@
 
 Mask customer PII before giving files to Claude or ChatGPT, then restore the real values in the AI's result, all on your own computer.
 
-**Motto: real PII never leaves this computer.** The AI only sees random placeholders such as `PER_7K3QX9MZ4`. These are never fake names or phone numbers, so they can't belong to a real person.
+**Motto: real PII never leaves this computer.** The AI only sees random placeholders such as `Pxdtk7Wmzfrnbqahc`: letters and digits in mixed case, as long as the value they replace, so documents keep their layout. They are never fake names or phone numbers, so they can't belong to a real person.
 
 ## Downloads
 

@@ -21,7 +21,23 @@ except ocr.OCRUnavailable:
     ENGINE = None
 pytestmark = pytest.mark.skipif(ENGINE is None, reason="no OCR engine installed")
 
-TOKEN = re.compile(r"\b(?:PER|ORG|EML|PHN|ADR|IDN|ACC|CRD|UPI|URL|IPA|DOB|LOC|CUS|DOC)_[0-9A-Z]{9}\b")
+def _tokens(text):
+    from pii_masker import tokens as tk
+
+    return [w for w in re.findall(r"(?<![A-Za-z0-9])[A-Za-z0-9]{4,}(?![A-Za-z0-9])", text) if tk.looks_like_token(w)]
+
+
+class _Tok:
+    """Finds current-format placeholders (random mixed-case letters and digits)."""
+
+    def search(self, text):
+        return _tokens(text)[:1] or None
+
+    def findall(self, text):
+        return _tokens(text)
+
+
+TOKEN = _Tok()
 LINES = [
     "Training Handout - October 15",
     "Trainer: Ravi Kumar Subramanian",

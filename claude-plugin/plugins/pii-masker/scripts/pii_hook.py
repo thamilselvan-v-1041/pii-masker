@@ -65,8 +65,9 @@ def mask(path: str, ev: dict) -> dict:
 def context_note(item: dict | None) -> str:
     conn = pc.connection()
     res = (conn.get("workspace") or {}).get("results", "the results folder")
-    lines = ["PII Masker: this is a MASKED copy. Placeholders such as PER_… ORG_… EML_… PHN_… stand for real values "
-             "that stay on this computer. Keep every placeholder exactly as written in anything you produce."]
+    lines = ["PII Masker: this is a MASKED copy. Placeholders (random codes of letters and digits in mixed case, about as long "
+             "as the value they replace, e.g. Pxdtk7Wmzfrnbqahc; older files: PER_… ORG_…) stand for real values that stay on this "
+             "computer. Keep every placeholder exactly as written, same upper/lower case, in anything you produce."]
     if item:
         r = item.get("report") or {}
         lines.append(f"{r.get('values_masked', 0)} values were masked; same-format masked file: {item['masked_path']}.")

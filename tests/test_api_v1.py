@@ -14,7 +14,23 @@ from fixtures import ALL, MUST_HIDE  # noqa: E402
 
 from pii_masker.app import create_app  # noqa: E402
 
-TOKEN = re.compile(r"\b(?:PER|ORG|EML|PHN|ADR|IDN|ACC|CRD|UPI|URL|IPA|DOB|LOC|CUS|DOC)_[0-9A-Z]{9}\b")
+def _tokens(text):
+    from pii_masker import tokens as tk
+
+    return [w for w in re.findall(r"(?<![A-Za-z0-9])[A-Za-z0-9]{4,}(?![A-Za-z0-9])", text) if tk.looks_like_token(w)]
+
+
+class _Tok:
+    """Finds current-format placeholders (random mixed-case letters and digits)."""
+
+    def search(self, text):
+        return _tokens(text)[:1] or None
+
+    def findall(self, text):
+        return _tokens(text)
+
+
+TOKEN = _Tok()
 
 
 @pytest.fixture()
@@ -76,8 +92,8 @@ def test_unmask_writes_real_file_but_returns_no_pii(env):
     src = inbox / "letter.docx"
     src.write_bytes(ALL["sample.docx"]())
     m = c.post("/api/v1/mask", json={"path": str(src)}).json()
-    toks = sorted(set(TOKEN.findall(Path(m["text_path"]).read_text())))
-    per = [t for t in toks if t.startswith("PER_")]
+    per = [x["placeholder"] for x in m["placeholders"] if x["type"] == "Person name"]
+    assert per and all(x["placeholder"] in Path(m["text_path"]).read_text() for x in m["placeholders"])
     # "Claude" writes a new report that uses the placeholders
     from docx import Document
 

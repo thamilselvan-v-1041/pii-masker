@@ -65,13 +65,23 @@ class Vault:
         key = value_key(value)
         with self._lock:
             t = self.index.get(key)
+            if t and tk.is_legacy(t):
+                # Move this value to a current-format placeholder; the old one stays, so results that
+                # already contain it can still be unmasked.
+                old = t
+                t = tk.new_token(etype, exists=lambda x: x in self.tokens, like=value)
+                self.tokens[t] = {**self.tokens[old], "c": int(time.time())}
+                self.tokens[old]["m"] = t  # moved: unmasks still, no longer listed or matched
+                self.index[key] = t
+                if old in self.parts:
+                    self.parts.add(t)
             if t:
                 if numeric and not self.tokens[t].get("n"):
                     self.tokens[t]["n"] = True
                 if not part and t in self.parts:
                     self.parts.discard(t)  # seen as a full value too
                 return t
-            t = tk.new_token(etype, exists=lambda x: x in self.tokens)
+            t = tk.new_token(etype, exists=lambda x: x in self.tokens, like=value)
             self.tokens[t] = {"v": value.strip(), "t": etype, "n": numeric, "c": int(time.time())}
             self.index[key] = t
             if part:
@@ -102,7 +112,7 @@ class Vault:
 
     def active(self):
         """Entries that are still masked (not retired)."""
-        return ((t, e) for t, e in self.tokens.items() if not e.get("x"))
+        return ((t, e) for t, e in self.tokens.items() if not e.get("x") and not e.get("m"))
 
     def remove_value(self, value: str) -> None:
         with self._lock:

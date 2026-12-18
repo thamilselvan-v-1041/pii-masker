@@ -41,7 +41,10 @@ def test_full_flow(client):
     assert kinds == ["original", "masked"]
     masked = doc["versions"][1]
     assert masked["report"]["leak_check"]["passed"]
-    assert "Ravi" not in masked["filename"] and masked["filename"].startswith("PER_")  # file name masked too
+    from pii_masker import tokens as tk
+
+    first = masked["filename"].split("_")[0]
+    assert "Ravi" not in masked["filename"] and tk.looks_like_token(first)  # file name masked too
 
     # download masked, "process in Claude" (here: keep it, add a sentence), upload as AI result
     mdata = client.get(f"/api/versions/{masked['id']}/download").content

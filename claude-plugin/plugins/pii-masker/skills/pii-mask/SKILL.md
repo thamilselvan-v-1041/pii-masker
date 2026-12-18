@@ -5,7 +5,7 @@ description: Work on customer files (Excel, Word, PowerPoint, PDF, CSV, text, ZI
 
 # Work on masked files only
 
-The PII Masker app on this computer replaces personal data with placeholders such as `PER_7K2M9QX4B` (person), `ORG_…`, `EML_…`, `PHN_…`, `ADR_…`, `IDN_…`, `ACC_…`. The real values stay in an encrypted vault on this computer. You must never see them.
+The PII Masker app on this computer replaces personal data with placeholders: random codes of letters and digits, upper and lower case, about as long as the value they replace (e.g. `Pxdtk7Wmzfrnbqahc` for a 17-character name), so masked documents keep their layout. `mask_file` lists each placeholder with its type (person, organisation, email, phone, …) under `placeholders`; the text view repeats that list at the top. Older files may still have placeholders such as `PER_7K2M9QX4B`. The real values stay in an encrypted vault on this computer. You must never see them.
 
 ## Steps
 
@@ -13,7 +13,7 @@ The PII Masker app on this computer replaces personal data with placeholders suc
 2. **Get a masked copy**: read the file with the Read tool (the plugin swaps in the masked copy automatically), or call `mask_file` with its absolute path and read the `text_path` (Office/PDF) or `masked_path` it returns. A ZIP gives one item per file.
 3. **Do the work on placeholders**:
    - Treat each placeholder as an opaque name. The same placeholder always means the same real value, so you can count, group, join and compare them.
-   - Copy placeholders exactly: same letters, same case, no extra spaces. Never invent new ones and never guess what they stand for.
+   - Copy placeholders exactly: same letters, same upper/lower case, same digits, no extra spaces, never split over lines. Never invent new ones and never guess what they stand for. Don't re-case them, even in headings written in capitals.
    - Numbers, dates of business events, cities, products and job titles are usually left unmasked; use them normally.
 4. **Write results** into `<masked workspace>/output/` (from `pii_status`), in the format the user asked for (xlsx, docx, pptx, pdf, csv, md…). Keep placeholders wherever a person, company or contact detail appears.
 5. **Unmask**: call `unmask_file` with your output path (and the `document_id` from `mask_file` when there was one source file). Report the counts it returns: placeholders found, restored, unknown.

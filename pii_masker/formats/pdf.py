@@ -189,6 +189,10 @@ def _rewrite_lines(page: fitz.Page, placements: list) -> list:
                 else:
                     runs.append([ch, sp, cb.x0, None])
                 prev = cb
+            missed = [p for k, p in enumerate(mine) if k not in done]
+            if missed:  # overlapping text confused the line: replace this line's values one by one instead
+                left += mine
+                continue
             area = fitz.Rect(start, min(c[1].y0 for c in tail), max(c[1].x1 for c in tail), max(c[1].y1 for c in tail))
             if drawings is None:
                 drawings = page.get_drawings()

@@ -4,7 +4,12 @@
   const VID = document.querySelector('meta[name="version-id"]').content;
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
-  const TOKEN_RE = /(?<![A-Za-z0-9])(?:PER|ORG|EML|PHN|ADR|IDN|ACC|CRD|UPI|URL|IPA|DOB|LOC|CUS|DOC)_[0-9A-Za-z]{9}(?![A-Za-z0-9])/gi;
+  const LEGACY = "(?:PER|ORG|EML|PHN|ADR|IDN|ACC|CRD|UPI|URL|IPA|DOB|LOC|CUS|DOC)_[0-9A-Za-z]{9}";
+  const isLegacy = (t) => new RegExp(`^${LEGACY}$`, "i").test(t);
+  // Placeholders: the old PER_XXXXXXXXX shape, plus this file's current ones (random, as long as their value).
+  let TOKEN_RE = new RegExp(`(?<![A-Za-z0-9])${LEGACY}(?![A-Za-z0-9])`, "gi");
+  const keyOf = (m) => m.toUpperCase();
+  const typeOf = (tok) => (isLegacy(tok) ? tok.slice(0, 3).toUpperCase() : "CUS");
   const TYPE_NAMES = { PER: "Person", ORG: "Organisation", EML: "Email", PHN: "Phone", ADR: "Address", IDN: "ID number", ACC: "Bank account",
     CRD: "Card", UPI: "UPI", URL: "Personal URL", IPA: "IP address", DOB: "Date of birth", LOC: "Location", CUS: "Custom", DOC: "Document" };
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -33,6 +38,8 @@
   function prepare(entities) {
     byToken = {}; byValue = {};
     for (const e of entities) byToken[e.token.toUpperCase()] = e;
+    const current = entities.map((e) => e.token).filter((t) => !isLegacy(t)).sort((a, b) => b.length - a.length);
+    TOKEN_RE = new RegExp(`(?<![A-Za-z0-9])(?:${[LEGACY, ...current.map(reEsc)].join("|")})(?![A-Za-z0-9])`, "gi");
     const vals = entities.filter((e) => !e.part && !e.retired && e.value.length >= 2).sort((a, b) => b.value.length - a.value.length);
     for (const e of vals) byValue[esc(e.value).toLowerCase()] ||= e;
     valueRe = vals.length ? new RegExp(`(?<![A-Za-z0-9])(?:${vals.map((e) => reEsc(esc(e.value))).join("|")})(?![A-Za-z0-9])`, "gi") : null;
@@ -41,12 +48,13 @@
   // Plain views (original / what the AI sees) keep an unstyled <mark> only so a list click can find and select it.
   function hlTokens(text, both) {
     return esc(text).replace(TOKEN_RE, (m) => {
-      const e = byToken[m.toUpperCase()];
-      const t = e ? e.type : m.slice(0, 3).toUpperCase();
-      if (!both) return `<mark class="pii" data-k="${m.toUpperCase()}" data-t="${t}">${m}</mark>`;
+      const k = keyOf(m);
+      const e = byToken[k];
+      const t = e ? e.type : typeOf(m);
+      if (!both) return `<mark class="pii" data-k="${k}" data-t="${t}">${m}</mark>`;
       const title = e ? `${TYPE_NAMES[t] || t} · ${m}` : "Placeholder not found in this project's vault";
       const inner = e ? `<span class="rv">${esc(e.value)}</span><span class="tk">${m}</span>` : m;
-      return `<mark class="pii chip t-${t}" data-k="${m.toUpperCase()}" data-t="${t}" title="${esc(title)}">${inner}</mark>`;
+      return `<mark class="pii chip t-${t}" data-k="${k}" data-t="${t}" title="${esc(title)}">${inner}</mark>`;
     });
   }
   function hlValues(text) {
@@ -83,8 +91,8 @@
       } else if (b.type === "page") {
         flushPaper();
         const boxes = b.boxes.map((x) => {
-          const e = x.value ? { value: x.value, token: x.token, type: x.token.slice(0, 3) } : byToken[x.token.toUpperCase()];
-          const t = e ? e.type : x.token.slice(0, 3);
+          const e = x.value ? { value: x.value, token: x.token, type: (byToken[x.token.toUpperCase()] || {}).type || typeOf(x.token) } : byToken[x.token.toUpperCase()];
+          const t = e ? e.type : typeOf(x.token);
           const style = `left:${(x.x0 / b.w) * 100}%;top:${(x.y0 / b.h) * 100}%;width:${((x.x1 - x.x0) / b.w) * 100}%;height:${((x.y1 - x.y0) / b.h) * 100}%`;
           if (display !== "both") return `<div class="box" data-k="${x.token.toUpperCase()}" data-t="${t}" style="${style}"></div>`;
           const title = e ? `${TYPE_NAMES[t] || t} · ${x.token}` : "not in vault";
@@ -140,7 +148,7 @@
     const marks = $$("[data-k]", $("#pvBody"));
     const count = {}, typeCount = {};
     for (const m of marks) { count[m.dataset.k] = (count[m.dataset.k] || 0) + 1; typeCount[m.dataset.t] = (typeCount[m.dataset.t] || 0) + 1; }
-    const list = Object.keys(count).map((k) => byToken[k] || { token: k, type: k.slice(0, 3), value: "(not in vault)" });
+    const list = Object.keys(count).map((k) => byToken[k] || { token: k, type: typeOf(k), value: "(not in vault)" });
     list.sort((a, b) => a.type.localeCompare(b.type) || (count[b.token.toUpperCase()] - count[a.token.toUpperCase()]));
     $("#pvLegend").innerHTML = Object.entries(typeCount).sort((a, b) => b[1] - a[1]).map(([t, n]) =>
       `<button class="t-${t} ${state.hiddenTypes.has(t) ? "off" : ""}" data-type="${t}" title="Show / hide">${esc(TYPE_NAMES[t] || t)} ${n}</button>`).join("");

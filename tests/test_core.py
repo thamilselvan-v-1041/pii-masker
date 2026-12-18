@@ -16,20 +16,42 @@ from pii_masker.pipeline import mask_file, unmask_file  # noqa: E402
 from pii_masker.vault import Vault  # noqa: E402
 
 
+def find_tokens(text: str) -> set[str]:
+    """Current-format placeholders in a text (random mixed-case letters and digits)."""
+    import re as _re
+
+    return {w for w in _re.findall(r"(?<![A-Za-z0-9])[A-Za-z0-9]{4,}(?![A-Za-z0-9])", text) if tk.looks_like_token(w)}
+
+
 @pytest.fixture()
 def vault(tmp_path):
     return Vault(tmp_path / "v.bin", Fernet.generate_key())
 
 
-def test_token_format_and_checksum():
+def test_token_length_case_and_shape():
+    seen = set()
+    for n in list(range(1, 40)) * 30:
+        t = tk.new_token("PER", length=n)
+        assert len(t) == max(tk.MIN_LEN, n) and t not in seen and tk.looks_like_token(t) and not tk.is_legacy(t)
+        assert t[0].isalpha() and not set(t) & set("Il1O0")
+        seen.add(t)
+
+
+def test_placeholder_as_long_as_value(vault):
+    for value in ("Kavya Raghunathan", "kavya.raghunathan@mailbox-example.in", "+91 98450 31276", "Ravi"):
+        assert len(vault.token_for("PER", value)) == len(value)
+    assert len(vault.token_for("PER", "Al")) == tk.MIN_LEN
+
+
+def test_legacy_token_format_and_checksum():
     seen = set()
     for _ in range(2000):
-        t = tk.new_token("PER")
+        t = tk.legacy_new_token("PER")
         assert tk.is_valid(t) and t not in seen
         seen.add(t)
         body = t.split("_")[1]
         assert any(c.isdigit() for c in body) and any(c.isalpha() for c in body)
-    t = tk.new_token("PHN")
+    t = tk.legacy_new_token("PHN")
     # every single-character change is detected by the checksum
     body = t.split("_")[1]
     for i in range(len(body)):
@@ -66,23 +88,43 @@ def test_roundtrip_every_format(name, vault):
 def test_same_value_same_token_across_files(vault):
     a, _ = mask_file(b"Contact Ravi Kumar at 9876543210.", "a.txt", vault, Settings())
     b, _ = mask_file(b"Ravi Kumar called again from +91 98765 43210", "b.txt", vault, Settings())
-    ta = set(tk.TOKEN_RE.findall(a.decode()))
-    tb = set(tk.TOKEN_RE.findall(b.decode()))
+    ta, tb = find_tokens(a.decode()), find_tokens(b.decode())
     assert ta and ta == tb
 
 
 def test_unmask_repairs_altered_tokens_and_flags_unknown(vault):
     masked, _ = mask_file(b"Owner: Ravi Kumar", "a.txt", vault, Settings())
-    token = tk.TOKEN_RE.search(masked.decode()).group(0)
-    altered = token.lower()  # AI changed case
-    typo = token[:-3] + ("A" if token[-3] != "A" else "B") + token[-2:]  # one changed character
-    fake = tk.new_token("PER")  # AI invented a placeholder
+    (token,) = find_tokens(masked.decode())
+    upper = token.upper()  # AI changed case (a heading in capitals)
+    typo = token[:-3] + ("a" if token[-3] != "a" else "b") + token[-2:]  # one changed character
+    swapped = token[:4] + token[5] + token[4] + token[6:] if token[4] != token[5] else token
     tr = UnmaskTransformer(vault)
-    text = f"{altered} / {typo} / {token[:7]} {token[7:]} / {fake}"
+    text = f"{token} / {upper} / {typo} / {swapped} / Kq7mTz2Pa8X / normal words stay"
     reps = tr.replacements([Unit(text)])[0]
-    st = tr.stats.as_dict()
-    assert st["resolved"] == 3 and st["unknown_count"] == 1
-    assert all(r[2] == "Ravi Kumar" for r in reps)
+    assert [r[2] for r in reps] == ["Ravi Kumar"] * 4
+    assert apply(text, reps).endswith("/ Kq7mTz2Pa8X / normal words stay")
+
+
+def apply(text, reps):
+    from pii_masker.masker import apply_replacements
+
+    return apply_replacements(text, reps)
+
+
+def test_legacy_placeholders_still_unmask_and_move_to_new_format(vault):
+    """Vaults from before: a value with a PER_ placeholder gets a new-format one; old results still unmask."""
+    old = tk.legacy_new_token("PER")
+    vault.tokens[old] = {"v": "Ravi Kumar", "t": "PER", "n": False, "c": 0}
+    from pii_masker.vault import value_key
+
+    vault.index[value_key("Ravi Kumar")] = old
+    new = vault.token_for("PER", "Ravi Kumar")
+    assert new != old and not tk.is_legacy(new) and len(new) == len("Ravi Kumar")
+    assert vault.token_for("PER", "Ravi Kumar") == new  # stable after the move
+    tr = UnmaskTransformer(vault)
+    reps = tr.replacements([Unit(f"{old} and {new} and {old.lower()}")])[0]
+    assert [r[2] for r in reps] == ["Ravi Kumar"] * 3
+    assert [t for t, _ in vault.active() if vault.lookup(t)["v"] == "Ravi Kumar"] == [new]
 
 
 def test_excel_numbers_restored_as_numbers(vault, tmp_path):
@@ -96,7 +138,7 @@ def test_excel_numbers_restored_as_numbers(vault, tmp_path):
     ws = load_workbook(BytesIO(back))["Customers"]
     assert ws["D2"].value == 9876543210 and ws["F2"].value == 42000000
     wsm = load_workbook(BytesIO(masked))["Customers"]
-    assert isinstance(wsm["D2"].value, str) and wsm["D2"].value.startswith("PHN_")
+    assert isinstance(wsm["D2"].value, str) and tk.looks_like_token(wsm["D2"].value) and len(wsm["D2"].value) == 10
     assert wsm["F2"].value == 42000000  # business numbers untouched
 
 
@@ -159,7 +201,7 @@ def test_pdf_unmask_keeps_style_and_background(tmp_path):
     vault, st = Vault(tmp_path / "v.bin", base64.urlsafe_b64encode(os.urandom(32))), Settings(use_ner=False)
     d = fitz.open(); d.new_page().insert_text((72, 72), "Mail rahul.menon@example-mail.com today.", fontsize=11)
     masked, _ = mask_file(d.tobytes(), "a.pdf", vault, st)
-    token = re.search(r"EML_[A-Z0-9]{9}", fitz.open(stream=masked)[0].get_text()).group(0)
+    (token,) = find_tokens(fitz.open(stream=masked)[0].get_text())
     d = fitz.open(); p = d.new_page()
     p.draw_rect(fitz.Rect(60, 60, 540, 140), color=(0.1, 0.3, 0.6), fill=(0.9, 0.93, 0.97))
     p.insert_text((72, 100), "Email: " + token, fontsize=14, color=(0.12, 0.3, 0.6))
@@ -183,7 +225,7 @@ def test_pdf_longer_value_moves_rest_of_line(tmp_path):
     email = "kavya.raghunathan.longname@mailbox-example.in"
     d = fitz.open(); d.new_page().insert_text((72, 72), f"Please email {email} today.", fontsize=11)
     masked, _ = mask_file(d.tobytes(), "a.pdf", vault, st)
-    token = re.search(r"EML_[A-Z0-9]{9}", fitz.open(stream=masked)[0].get_text()).group(0)
+    (token,) = find_tokens(fitz.open(stream=masked)[0].get_text())
     d = fitz.open(); d.new_page().insert_text((72, 90), f"Please email {token} today about the renewal.", fontsize=11)
     real, rep = unmask_file(d.tobytes(), "b.pdf", vault, st)
     page = fitz.open(stream=real)[0]

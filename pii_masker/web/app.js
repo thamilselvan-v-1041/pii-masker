@@ -467,7 +467,12 @@
     () => { state.pendingResultDoc = undefined; $("#resultInput").click(); });
 
   // ------------------------------------------------------------------ preview & reports
-  function highlightTokens(text) { return esc(text).replace(TOKEN_RE, (m) => `<mark class="tok">${m}</mark>`); }
+  // Placeholders: the old PER_XXXXXXXXX shape plus the current ones the server found in this text (they have no fixed shape).
+  function highlightTokens(text, tokens = []) {
+    const cur = tokens.filter((t) => !/^[A-Z]{3}_/.test(t)).sort((a, b) => b.length - a.length).map(reEsc);
+    const rx = cur.length ? new RegExp(`${TOKEN_RE.source}|(?<![A-Za-z0-9])(?:${cur.join("|")})(?![A-Za-z0-9])`, "g") : TOKEN_RE;
+    return esc(text).replace(rx, (m) => `<mark class="tok">${m}</mark>`);
+  }
   function highlightValues(text, values) {
     let html = esc(text);
     const vals = [...new Set(values.filter((v) => v && v.length >= 3))].sort((a, b) => b.length - a.length).slice(0, 400);
@@ -484,15 +489,15 @@
       const values = (ver.report?.entities || []).map((e) => e.value);
       modal(`Preview · ${ver.filename}`, `<div class="preview two">
         <div class="pane"><h4>Original (stays on this computer)</h4>${highlightValues(o.text, values)}</div>
-        <div class="pane"><h4>Masked (what the AI will see)</h4>${highlightTokens(p.text)}</div></div>
+        <div class="pane"><h4>Masked (what the AI will see)</h4>${highlightTokens(p.text, p.tokens)}</div></div>
         ${p.truncated ? `<p class="muted">Preview truncated.</p>` : ""}`);
     } else if (ver.kind === "unmasked" && parent) {
       const o = await api("GET", `/api/versions/${parent.id}/preview`);
       modal(`Preview · ${ver.filename}`, `<div class="preview two">
-        <div class="pane"><h4>AI result (masked)</h4>${highlightTokens(o.text)}</div>
+        <div class="pane"><h4>AI result (masked)</h4>${highlightTokens(o.text, o.tokens)}</div>
         <div class="pane"><h4>Unmasked (real values restored)</h4>${esc(p.text)}</div></div>`);
     } else {
-      modal(`Preview · ${ver.filename}`, `<div class="preview">${highlightTokens(p.text)}</div>${p.truncated ? `<p class="muted">Preview truncated.</p>` : ""}`);
+      modal(`Preview · ${ver.filename}`, `<div class="preview">${highlightTokens(p.text, p.tokens)}</div>${p.truncated ? `<p class="muted">Preview truncated.</p>` : ""}`);
     }
   }
 

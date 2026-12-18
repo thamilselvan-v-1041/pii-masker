@@ -197,7 +197,7 @@ class Store:
     def entities(self, pid: str) -> list[dict]:
         v = self.vault(pid)
         return sorted(({"token": t, "type": e["t"], "value": e["v"], "part": t in v.parts, "retired": bool(e.get("x"))}
-                       for t, e in v.entries()),
+                       for t, e in v.entries() if not e.get("m")),
                       key=lambda x: (x["type"], x["value"].casefold()))
 
     def refresh_masking(self, pid: str) -> dict:
@@ -514,8 +514,8 @@ class Store:
 
 
 def share_readme(names: list[str]) -> str:
-    return ("These files were masked by PII Masker. Personal data has been replaced by placeholders such as\n"
-            "PER_7K3QX9MZ4 (person), ORG_... (organisation), EML_..., PHN_..., IDN_..., ADR_...\n\n"
+    return ("These files were masked by PII Masker. Personal data has been replaced by placeholders: random codes of\n"
+            "letters and digits, upper and lower case, about as long as the value they replace (e.g. Pxdtk7Wmzfrnbqahc).\n\n"
             "Keep every placeholder exactly as written in any output, so it can be unmasked locally.\n\n"
             "Files:\n" + "\n".join(f"  - {n}" for n in names) + "\n")
 
@@ -524,10 +524,12 @@ def ai_prompt(filename: str) -> str:
     ext = Path(filename).suffix.lower().lstrip(".")
     fmt = {"xlsx": "an Excel .xlsx file", "docx": "a Word .docx file", "pptx": "a PowerPoint .pptx file", "pdf": "a Word .docx file (or PDF)",
            "csv": "a .csv file", "json": "a .json file"}.get(ext, f"a .{ext} file")
-    return (f"The attached file ({filename}) has personal data replaced by placeholders like PER_7K3QX9MZ4 (person), "
-            "ORG_… (organisation/customer), EML_… (email), PHN_… (phone), IDN_… (ID number), ADR_… (address), ACC_… (bank account).\n\n"
+    return (f"The attached file ({filename}) has personal data (names, companies, emails, phones, IDs, addresses, accounts) replaced by "
+            "placeholders: random codes of letters and digits, upper and lower case, about as long as the value they replace "
+            "(e.g. Pxdtk7Wmzfrnbqahc).\n\n"
             "Rules:\n"
-            "1. Copy every placeholder exactly as written (same letters, digits and underscore). Never change, translate, shorten or invent placeholders.\n"
+            "1. Copy every placeholder exactly as written (same letters, same upper/lower case, same digits). Never change, translate, "
+            "shorten, split, re-case or invent placeholders.\n"
             "2. Treat each placeholder as a real, unique name/value. The same placeholder always means the same entity.\n"
             "3. Use neutral wording (\"they\", \"the customer\") because gender and other details are hidden.\n"
             f"4. Return the result as {fmt}, keeping the same structure where it makes sense. For charts, include the data table.\n\n"

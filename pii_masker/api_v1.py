@@ -27,6 +27,7 @@ import time
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel
 
+from . import tokens as tk
 from . import __version__
 from .archive import expand
 from .formats import SUPPORTED, handler_for
@@ -251,13 +252,20 @@ def register(app: FastAPI, store: Store, data_dir: Path, run) -> None:
         out = out_dir / m["filename"]
         _write_private(out, masked_bytes)
         text_path = None
+        text = handler_for(m["filename"]).extract_text(masked_bytes)
+        # What each placeholder stands for (its type only, never its value): placeholders carry no type themselves.
+        types = {e["token"]: e["type"] for e in store.entities(pid)}
+        legend = [{"placeholder": t, "type": tk.TYPES.get(types.get(t, ""), "Personal data")}
+                  for t in tk.find_all(text, set(types))][:500]
         if text_view and Path(m["filename"]).suffix.lower() in TEXT_VIEW_EXTS:
-            text = handler_for(m["filename"]).extract_text(masked_bytes)
             text_path = out_dir / (m["filename"] + ".md")
-            _write_private(text_path, (f"<!-- Masked copy of a {Path(name).suffix} file. Placeholders (a type such as PER or ORG, an "
-                                       f"underscore, then 9 letters/digits) stand for real values; keep them exactly as written. -->\n\n" + text).encode("utf-8"))
+            key = "\n".join(f"- {x['placeholder']}: {x['type']}" for x in legend)
+            _write_private(text_path, (f"<!-- Masked copy of a {Path(name).suffix} file. Placeholders are random codes of letters and "
+                                       f"digits (upper and lower case, about as long as the value they replace) that stand for real "
+                                       f"values; keep them exactly as written. -->\n"
+                                       f"<!-- Placeholders in this file:\n{key}\n-->\n\n" + text).encode("utf-8"))
         return {**base, "status": "masked", "masked_filename": m["filename"], "masked_path": str(out),
-                "text_path": str(text_path) if text_path else None}
+                "text_path": str(text_path) if text_path else None, "placeholders": legend}
 
     @app.get(PREFIX + "/health")
     def health():
@@ -328,7 +336,7 @@ def register(app: FastAPI, store: Store, data_dir: Path, run) -> None:
                      "cached": it.get("cached"), "text_view": bool(it.get("text_path"))})
         resp = {"status": status, "project": {"id": proj["id"], "name": proj["name"]}, "items": items}
         if len(items) == 1 and ok:  # convenience for the common single-file case
-            resp.update({k: ok[0][k] for k in ("masked_path", "text_path", "document_id", "version_id", "report")})
+            resp.update({k: ok[0][k] for k in ("masked_path", "text_path", "document_id", "version_id", "report", "placeholders")})
         if status == "failed":
             raise HTTPException(422, {"message": "Nothing could be masked; nothing was written.", **resp})
         return resp
