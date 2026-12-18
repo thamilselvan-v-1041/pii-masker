@@ -65,7 +65,7 @@ class Vault:
         key = value_key(value)
         with self._lock:
             t = self.index.get(key)
-            if t and tk.is_legacy(t):
+            if t and not tk.looks_like_token(t):  # older format (PER_7K3QX9MZ4)
                 # Move this value to a current-format placeholder; the old one stays, so results that
                 # already contain it can still be unmasked.
                 old = t

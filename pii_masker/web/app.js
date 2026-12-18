@@ -469,7 +469,7 @@
   // ------------------------------------------------------------------ preview & reports
   // Placeholders: the old PER_XXXXXXXXX shape plus the current ones the server found in this text (they have no fixed shape).
   function highlightTokens(text, tokens = []) {
-    const cur = tokens.filter((t) => !/^[A-Z]{3}_/.test(t)).sort((a, b) => b.length - a.length).map(reEsc);
+    const cur = [...tokens].sort((a, b) => b.length - a.length).map(reEsc);
     const rx = cur.length ? new RegExp(`${TOKEN_RE.source}|(?<![A-Za-z0-9])(?:${cur.join("|")})(?![A-Za-z0-9])`, "g") : TOKEN_RE;
     return esc(text).replace(rx, (m) => `<mark class="tok">${m}</mark>`);
   }

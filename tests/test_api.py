@@ -43,8 +43,10 @@ def test_full_flow(client):
     assert masked["report"]["leak_check"]["passed"]
     from pii_masker import tokens as tk
 
-    first = masked["filename"].split("_")[0]
-    assert "Ravi" not in masked["filename"] and tk.looks_like_token(first)  # file name masked too
+    import re
+
+    words = re.findall(r"[A-Za-z0-9_]+", masked["filename"])
+    assert "Ravi" not in masked["filename"] and any(tk.looks_like_token(w) for w in re.findall(r"[A-Z]{3}_[A-Za-z0-9]+", masked["filename"]))  # file name masked too
 
     # download masked, "process in Claude" (here: keep it, add a sentence), upload as AI result
     mdata = client.get(f"/api/versions/{masked['id']}/download").content

@@ -260,9 +260,9 @@ def register(app: FastAPI, store: Store, data_dir: Path, run) -> None:
         if text_view and Path(m["filename"]).suffix.lower() in TEXT_VIEW_EXTS:
             text_path = out_dir / (m["filename"] + ".md")
             key = "\n".join(f"- {x['placeholder']}: {x['type']}" for x in legend)
-            _write_private(text_path, (f"<!-- Masked copy of a {Path(name).suffix} file. Placeholders are random codes of letters and "
-                                       f"digits (upper and lower case, about as long as the value they replace) that stand for real "
-                                       f"values; keep them exactly as written. -->\n"
+            _write_private(text_path, (f"<!-- Masked copy of a {Path(name).suffix} file. Placeholders (a type such as PER_ or EML_, then "
+                                       f"random letters and digits; their length varies) stand for real values; keep them exactly "
+                                       f"as written, same upper/lower case. -->\n"
                                        f"<!-- Placeholders in this file:\n{key}\n-->\n\n" + text).encode("utf-8"))
         return {**base, "status": "masked", "masked_filename": m["filename"], "masked_path": str(out),
                 "text_path": str(text_path) if text_path else None, "placeholders": legend}

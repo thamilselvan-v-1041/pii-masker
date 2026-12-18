@@ -7,6 +7,7 @@ annotations, form fields, bookmarks and embedded files are handled too.
 
 from __future__ import annotations
 
+import os
 import re
 
 import fitz
@@ -19,10 +20,13 @@ FONT = "helv"
 
 def _fit(rect: fitz.Rect, text: str, size: float | None = None, fontname: str = FONT) -> float:
     """Original font size, shrunk to fit the old width, but never below 70% (readability)."""
-    try:
-        w1 = fitz.get_text_length(text, fontname=fontname, fontsize=1) or 1
-    except Exception:  # noqa: BLE001
-        w1 = fitz.get_text_length(text, fontname=FONT, fontsize=1) or 1
+    if _COMPLEX.search(text):
+        w1 = (_shaped_width(text, 10, fontname) / 10) or 1
+    else:
+        try:
+            w1 = fitz.get_text_length(text, fontname=fontname, fontsize=1) or 1
+        except Exception:  # noqa: BLE001
+            w1 = fitz.get_text_length(text, fontname=FONT, fontsize=1) or 1
     orig = size or rect.height * 0.78
     return max(3.0, min(orig, max((rect.width + 2) / w1, orig * 0.7)))
 
@@ -116,12 +120,48 @@ def _whole_words(page: fitz.Page, rect: fitz.Rect, words) -> bool:
         if min(wr.x1, rect.x1) - max(wr.x0, rect.x0) < tol:
             continue  # neighbour, only touching
         text = w[4]
+        # search boxes of joined scripts (Tamil, Hindi) can stop short of a final vowel sign
+        tol = max(1.0, 0.25 * wr.height) if _COMPLEX.search(text) else 1.0
         lead = len(text) - len(text.lstrip("([{\"'"))
         trail = len(text) - len(text.rstrip(".,;:!?)]}\"'"))
         cw = wr.width / max(len(text), 1)
         if rect.x0 > wr.x0 + lead * cw + tol or rect.x1 < wr.x1 - trail * cw - tol:
             return False
     return True
+
+
+def _cover(rect: fitz.Rect, words) -> fitz.Rect:
+    """Widen a Tamil/Hindi search hit to the whole words it covers (its box can miss a final vowel sign)."""
+    out = fitz.Rect(rect)
+    for w in words:
+        wr = fitz.Rect(w[:4])
+        if _vertical_overlap(wr, rect) > 0.5 * min(wr.height, rect.height) and min(wr.x1, rect.x1) - max(wr.x0, rect.x0) > 1:
+            out |= wr
+    return out
+
+
+def _merge_hits(rects: list) -> list:
+    """One search hit can come back in several adjacent pieces (Tamil, Hindi and other joined scripts): merge
+    pieces that touch on the same line, so each occurrence gets one placeholder."""
+    out: list[fitz.Rect] = []
+    for r in sorted(rects, key=lambda r: (round(r.y0), r.x0)):
+        last = out[-1] if out else None
+        if last is not None and _vertical_overlap(last, r) > 0.5 * min(last.height, r.height) and r.x0 - last.x1 < 0.8 * r.height:
+            out[-1] = last | r
+        else:
+            out.append(fitz.Rect(r))
+    return out
+
+
+def _band(x0: float, x1: float, baseline: float | None, size: float, box: fitz.Rect, tall: bool = False) -> fitz.Rect:
+    """Area to erase: a band just above the baseline, so letters of the lines above and below are never touched
+    (Tamil and Hindi letters have tall boxes that reach into the neighbouring lines)."""
+    if baseline is None or not box.y0 - size < baseline < box.y1 + size:
+        h = box.height
+        return fitz.Rect(x0, box.y0 + h * 0.15, x1, box.y1 - h * 0.15)
+    if tall:  # Tamil / Hindi: marks above the letters (Hindi's reph, vowel signs) have boxes of their own
+        return fitz.Rect(x0, baseline - size * 0.95, x1, baseline + size * 0.05)
+    return fitz.Rect(x0, baseline - size * 0.5, x1, baseline - size * 0.12)
 
 
 def _vertical_overlap(a: fitz.Rect, b: fitz.Rect) -> float:
@@ -190,17 +230,68 @@ def _rewrite_lines(page: fitz.Page, placements: list) -> list:
                     runs.append([ch, sp, cb.x0, None])
                 prev = cb
             missed = [p for k, p in enumerate(mine) if k not in done]
-            if missed:  # overlapping text confused the line: replace this line's values one by one instead
+            # Tamil, Hindi, ... text around the values: its stored letter order is the drawn order, so redrawing it
+            # would garble it. Keep it as it is and replace only the values (a placeholder is never wider).
+            if missed or any(r[3] is None and _COMPLEX.search(r[0]) for r in runs):  # overlapping text confused the line: replace this line's values one by one instead
                 left += mine
                 continue
             area = fitz.Rect(start, min(c[1].y0 for c in tail), max(c[1].x1 for c in tail), max(c[1].y1 for c in tail))
             if drawings is None:
                 drawings = page.get_drawings()
             jobs.append((area, runs, _line_limit(page, fitz.Rect(ln["bbox"]), words, drawings)))
-    for area, _, _ in jobs:
-        h = area.height
-        page.add_redact_annot(fitz.Rect(area.x0 + 0.2, area.y0 + h * 0.15, area.x1 + 0.2, area.y1 - h * 0.15), fill=False)
+            size = max((c[2].get("size") or 10) for c in tail)
+            band = _band(area.x0 + 0.2, area.x1 + 0.2, tail[0][2].get("origin", (0, None))[1], size, area)
+            page.add_redact_annot(band, fill=False)
     return jobs, left
+
+
+# Scripts whose letters must be joined ("shaped") when drawn: Indian scripts, Thai/Lao, Myanmar, Hebrew/Arabic.
+_COMPLEX = re.compile(r"[\u0590-\u08FF\u0900-\u0DFF\u0E00-\u0EFF\u1000-\u109F]")
+
+
+def _html(text: str, size: float, color, fontname: str) -> str:
+    import html
+
+    rgb = "#%02x%02x%02x" % tuple(round(c * 255) for c in color)
+    bold = fontname in ("hebo", "hebi", "tibo", "tibi", "cobo", "cobi")
+    italic = fontname in ("heit", "hebi", "tiit", "tibi", "coit", "cobi")
+    family = "serif" if fontname.startswith("ti") else "monospace" if fontname.startswith("co") else "sans-serif"
+    return (f'<span style="font-size:{size:.2f}px;color:{rgb};font-family:{family};font-weight:{"bold" if bold else "normal"};'
+            f'font-style:{"italic" if italic else "normal"};white-space:pre">{html.escape(text)}</span>')
+
+
+_SHAPED: dict = {}
+
+
+def _shaped_width(text: str, size: float, fontname: str) -> float:
+    """Real width of complex-script text as the HTML engine draws it (measured on a scratch page)."""
+    key = (text, round(size, 2), fontname)
+    if key not in _SHAPED:
+        d = fitz.open()
+        p = d.new_page(width=max(200, size * (len(text) + 4) * 2), height=size * 4)
+        p.insert_htmlbox(fitz.Rect(0, 0, p.rect.width, p.rect.height), _html(text, size, (0, 0, 0), fontname), css="*{margin:0;padding:0}")
+        # measured from the drawn pixels: the text boxes PDFs report for these scripts are not reliable
+        zoom = 4
+        pix = p.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False, colorspace=fitz.csGRAY)
+        w, h, buf = pix.width, pix.height, pix.samples
+        ink = [x for x in range(w) if min(buf[x::w]) < 200] if text.strip() else []
+        right = (ink[-1] + 1) / zoom if ink else 0.0
+        # the advance includes trailing spaces; the start is the box edge (x = 0)
+        trail = len(text) - len(text.rstrip())
+        _SHAPED[key] = right + trail * size * 0.28
+        d.close()
+    return _SHAPED[key]
+
+
+def _put(page: fitz.Page, x: float, baseline: float, text: str, size: float, color, fontname: str, kw: dict) -> None:
+    """Draw text at a baseline. Tamil, Hindi and other complex scripts go through the HTML layout engine, which
+    joins their letters correctly (plain text drawing would show broken vowel signs and conjuncts)."""
+    if not _COMPLEX.search(text):
+        page.insert_text(fitz.Point(x, baseline), text, fontsize=size, color=color, **kw)
+        return
+    top = baseline - size * 0.97
+    rect = fitz.Rect(x, top, x + size * (len(text) + 4) * 2, top + size * 1.6)
+    page.insert_htmlbox(rect, _html(text, size, color, fontname), css="*{margin:0;padding:0}")
 
 
 def _font_kw(text: str, fontname: str) -> dict:
@@ -210,7 +301,9 @@ def _font_kw(text: str, fontname: str) -> dict:
     return {"fontname": "uni", "fontfile": ufile} if ufile else {"fontname": "china-s"}
 
 
-def _text_width(text: str, kw: dict, size: float) -> float:
+def _text_width(text: str, kw: dict, size: float, fontname: str = FONT) -> float:
+    if _COMPLEX.search(text):
+        return _shaped_width(text, size, fontname)  # the unshaped font advance would be wrong
     try:
         if "fontfile" in kw:
             return fitz.Font(fontfile=kw["fontfile"]).text_length(text, fontsize=size)
@@ -226,7 +319,7 @@ def _draw_lines(page: fitz.Page, jobs: list) -> None:
         for text, sp, x, old in runs:
             st = _style(sp)
             kw = _font_kw(text, st["fontname"])
-            w = _text_width(text, kw, st["size"])
+            w = _text_width(text, kw, st["size"], st["fontname"])
             pieces.append((text, st, kw, x + delta, w))
             if old is not None:
                 delta += w - old
@@ -235,8 +328,7 @@ def _draw_lines(page: fitz.Page, jobs: list) -> None:
         scale = 1.0 if right <= limit or right <= start else max(0.7, (limit - start) / (right - start))
         for text, st, kw, x, w in pieces:
             if text.strip():
-                page.insert_text(fitz.Point(start + (x - start) * scale, st["baseline"]), text,
-                                 fontsize=st["size"] * scale, color=st["color"], **kw)
+                _put(page, start + (x - start) * scale, st["baseline"], text, st["size"] * scale, st["color"], st["fontname"], kw)
 
 
 class PDFHandler(Handler):
@@ -287,7 +379,8 @@ class PDFHandler(Handler):
             placements = []
             words = page.get_text("words")
             for old, new in sorted(todo.items(), key=lambda kv: -len(kv[0])):
-                rects = [r for r in page.search_for(old) if _whole_words(page, r, words)]
+                rects = [_cover(r, words) if _COMPLEX.search(old) else r
+                         for r in _merge_hits(page.search_for(old)) if _whole_words(page, r, words)]
                 if not rects:
                     not_found += 1
                     continue
@@ -302,8 +395,11 @@ class PDFHandler(Handler):
                 # room on the line: up to the next word on the right, else the page margin
                 nxt = [w[0] for w in words if w[0] >= r.x1 - 0.5 and min(w[3], r.y1) - max(w[1], r.y0) > 0.5 * r.height]
                 st["room"] = fitz.Rect(r.x0, r.y0, max(r.x1, (min(nxt) - 3) if nxt else page.rect.x1 - 36), r.y1)
-            for r, _ in placements:
-                shrink = fitz.Rect(r.x0 + 0.4, r.y0 + r.height * 0.15, r.x1 - 0.4, r.y1 - r.height * 0.15)
+            for (r, old), st in zip(placements, styles):
+                tall = bool(_COMPLEX.search(page.get_textbox(r) or ""))
+                # joined scripts: the last letters can sit at the very end of the box (zero-width marks)
+                shrink = _band(r.x0 + 0.4, r.x1 + (0.2 if tall else -0.4), st.get("baseline"),
+                               st.get("size") or r.height * 0.78, r)
                 page.add_redact_annot(shrink, fill=False)  # no fill: backgrounds, shading and boxes stay as they were
             page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE, graphics=fitz.PDF_REDACT_LINE_ART_NONE)
             _draw_lines(page, jobs)
@@ -313,7 +409,7 @@ class PDFHandler(Handler):
                 kw = {"fontname": "uni", "fontfile": ufile} if ufile else {"fontname": font or "china-s"}
                 fs = _fit(st.get("room", r), new, st.get("size"), font or FONT)
                 y = st.get("baseline") or r.y1 - r.height * 0.22
-                page.insert_text(fitz.Point(r.x0, y), new, fontsize=fs, color=st.get("color", (0, 0, 0)), **kw)
+                _put(page, r.x0, y, new, fs, st.get("color", (0, 0, 0)), font or FONT, kw)
         if not_found:
             warnings.append(f"{not_found} value(s) could not be located on the page layout; the leak check below confirms the result.")
 

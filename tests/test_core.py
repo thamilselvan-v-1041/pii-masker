@@ -20,7 +20,7 @@ def find_tokens(text: str) -> set[str]:
     """Current-format placeholders in a text (random mixed-case letters and digits)."""
     import re as _re
 
-    return {w for w in _re.findall(r"(?<![A-Za-z0-9])[A-Za-z0-9]{4,}(?![A-Za-z0-9])", text) if tk.looks_like_token(w)}
+    return {w for w in _re.findall(r"(?<![A-Za-z0-9])[A-Z]{3}_[A-Za-z0-9]{3,}(?![A-Za-z0-9])", text) if tk.looks_like_token(w)}
 
 
 @pytest.fixture()
@@ -28,19 +28,30 @@ def vault(tmp_path):
     return Vault(tmp_path / "v.bin", Fernet.generate_key())
 
 
-def test_token_length_case_and_shape():
+def test_token_prefix_and_shape():
     seen = set()
     for n in list(range(1, 40)) * 30:
-        t = tk.new_token("PER", length=n)
-        assert len(t) == max(tk.MIN_LEN, n) and t not in seen and tk.looks_like_token(t) and not tk.is_legacy(t)
-        assert t[0].isalpha() and not set(t) & set("Il1O0")
+        t = tk.new_token("PER", exists=lambda x: x in seen, length=n)
+        assert len(t) >= max(tk.MIN_LEN, n) and t not in seen and tk.looks_like_token(t) and not tk.is_legacy(t)
+        assert t.startswith("PER_") and not set(t[4:]) & set("Il1O0")
         seen.add(t)
 
 
-def test_placeholder_as_long_as_value(vault):
-    for value in ("Kavya Raghunathan", "kavya.raghunathan@mailbox-example.in", "+91 98450 31276", "Ravi"):
-        assert len(vault.token_for("PER", value)) == len(value)
-    assert len(vault.token_for("PER", "Al")) == tk.MIN_LEN
+@pytest.mark.parametrize("etype,value", [
+    ("PER", "Kavya Raghunathan"), ("PER", "KAVYA RAGHUNATHAN"), ("EML", "kavya.raghunathan@mailbox-example.in"),
+    ("PHN", "+91 98450 31276"), ("ORG", "Nilgiri Textiles Pvt Ltd"), ("IDN", "BKRPR4821K"),
+    ("PER", "ரவிக்குமார்"), ("PER", "கவியா ரகுநாதன்"), ("PER", "अनुष्का शर्मा"), ("ORG", "राष्ट्रीय बैंक लिमिटेड")])
+def test_placeholder_never_wider_than_value(vault, etype, value):
+    """TYPE_ prefix included, a placeholder takes the value's space or a little less (never more)."""
+    for _ in range(50):
+        t = tk.new_token(etype, like=value)
+        assert t.startswith(etype + "_") and tk.looks_like_token(t)
+        assert 0.9 * tk.width(value) <= tk.width(t) <= tk.width(value)
+
+
+def test_short_values_get_the_shortest_placeholder(vault):
+    t = vault.token_for("PER", "Al")
+    assert len(t) == tk.MIN_LEN and t.startswith("PER_")
 
 
 def test_legacy_token_format_and_checksum():
@@ -119,7 +130,7 @@ def test_legacy_placeholders_still_unmask_and_move_to_new_format(vault):
 
     vault.index[value_key("Ravi Kumar")] = old
     new = vault.token_for("PER", "Ravi Kumar")
-    assert new != old and not tk.is_legacy(new) and len(new) == len("Ravi Kumar")
+    assert new != old and not tk.is_legacy(new) and new.startswith("PER_") and tk.width(new) <= tk.width("Ravi Kumar")
     assert vault.token_for("PER", "Ravi Kumar") == new  # stable after the move
     tr = UnmaskTransformer(vault)
     reps = tr.replacements([Unit(f"{old} and {new} and {old.lower()}")])[0]
@@ -138,7 +149,8 @@ def test_excel_numbers_restored_as_numbers(vault, tmp_path):
     ws = load_workbook(BytesIO(back))["Customers"]
     assert ws["D2"].value == 9876543210 and ws["F2"].value == 42000000
     wsm = load_workbook(BytesIO(masked))["Customers"]
-    assert isinstance(wsm["D2"].value, str) and tk.looks_like_token(wsm["D2"].value) and len(wsm["D2"].value) == 10
+    v = wsm["D2"].value
+    assert isinstance(v, str) and v.startswith("PHN_") and tk.looks_like_token(v) and tk.width(v) <= tk.width("9876543210")
     assert wsm["F2"].value == 42000000  # business numbers untouched
 
 

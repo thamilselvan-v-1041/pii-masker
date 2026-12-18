@@ -514,8 +514,9 @@ class Store:
 
 
 def share_readme(names: list[str]) -> str:
-    return ("These files were masked by PII Masker. Personal data has been replaced by placeholders: random codes of\n"
-            "letters and digits, upper and lower case, about as long as the value they replace (e.g. Pxdtk7Wmzfrnbqahc).\n\n"
+    return ("These files were masked by PII Masker. Personal data has been replaced by placeholders: a type (PER_ person,\n"
+            "ORG_ organisation, EML_ email, PHN_ phone, ADR_ address, IDN_ ID, ACC_ account) and random letters and digits,\n"
+            "taking the same space as the value they replace (e.g. PER_m9wxrczbjkszj).\n\n"
             "Keep every placeholder exactly as written in any output, so it can be unmasked locally.\n\n"
             "Files:\n" + "\n".join(f"  - {n}" for n in names) + "\n")
 
@@ -524,9 +525,9 @@ def ai_prompt(filename: str) -> str:
     ext = Path(filename).suffix.lower().lstrip(".")
     fmt = {"xlsx": "an Excel .xlsx file", "docx": "a Word .docx file", "pptx": "a PowerPoint .pptx file", "pdf": "a Word .docx file (or PDF)",
            "csv": "a .csv file", "json": "a .json file"}.get(ext, f"a .{ext} file")
-    return (f"The attached file ({filename}) has personal data (names, companies, emails, phones, IDs, addresses, accounts) replaced by "
-            "placeholders: random codes of letters and digits, upper and lower case, about as long as the value they replace "
-            "(e.g. Pxdtk7Wmzfrnbqahc).\n\n"
+    return (f"The attached file ({filename}) has personal data replaced by placeholders: a type prefix "
+            "(PER_ person, ORG_ organisation/customer, EML_ email, PHN_ phone, IDN_ ID number, ADR_ address, ACC_ bank account) "
+            "followed by random letters and digits, taking the same space as the value (e.g. PER_m9wxrczbjkszj).\n\n"
             "Rules:\n"
             "1. Copy every placeholder exactly as written (same letters, same upper/lower case, same digits). Never change, translate, "
             "shorten, split, re-case or invent placeholders.\n"

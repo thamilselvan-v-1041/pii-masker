@@ -24,7 +24,7 @@ pytestmark = pytest.mark.skipif(ENGINE is None, reason="no OCR engine installed"
 def _tokens(text):
     from pii_masker import tokens as tk
 
-    return [w for w in re.findall(r"(?<![A-Za-z0-9])[A-Za-z0-9]{4,}(?![A-Za-z0-9])", text) if tk.looks_like_token(w)]
+    return [w for w in re.findall(r"(?<![A-Za-z0-9])[A-Z]{3}_[A-Za-z0-9]{3,}(?![A-Za-z0-9])", text) if tk.looks_like_token(w)]
 
 
 class _Tok:

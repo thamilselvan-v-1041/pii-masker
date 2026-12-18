@@ -9,7 +9,7 @@
   // Placeholders: the old PER_XXXXXXXXX shape, plus this file's current ones (random, as long as their value).
   let TOKEN_RE = new RegExp(`(?<![A-Za-z0-9])${LEGACY}(?![A-Za-z0-9])`, "gi");
   const keyOf = (m) => m.toUpperCase();
-  const typeOf = (tok) => (isLegacy(tok) ? tok.slice(0, 3).toUpperCase() : "CUS");
+  const typeOf = (tok) => tok.slice(0, 3).toUpperCase();  // every placeholder starts with its type: PER_, EML_, ...
   const TYPE_NAMES = { PER: "Person", ORG: "Organisation", EML: "Email", PHN: "Phone", ADR: "Address", IDN: "ID number", ACC: "Bank account",
     CRD: "Card", UPI: "UPI", URL: "Personal URL", IPA: "IP address", DOB: "Date of birth", LOC: "Location", CUS: "Custom", DOC: "Document" };
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -38,7 +38,7 @@
   function prepare(entities) {
     byToken = {}; byValue = {};
     for (const e of entities) byToken[e.token.toUpperCase()] = e;
-    const current = entities.map((e) => e.token).filter((t) => !isLegacy(t)).sort((a, b) => b.length - a.length);
+    const current = entities.map((e) => e.token).sort((a, b) => b.length - a.length);
     TOKEN_RE = new RegExp(`(?<![A-Za-z0-9])(?:${[LEGACY, ...current.map(reEsc)].join("|")})(?![A-Za-z0-9])`, "gi");
     const vals = entities.filter((e) => !e.part && !e.retired && e.value.length >= 2).sort((a, b) => b.value.length - a.value.length);
     for (const e of vals) byValue[esc(e.value).toLowerCase()] ||= e;

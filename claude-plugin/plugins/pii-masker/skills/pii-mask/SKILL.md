@@ -5,7 +5,7 @@ description: Work on customer files (Excel, Word, PowerPoint, PDF, CSV, text, ZI
 
 # Work on masked files only
 
-The PII Masker app on this computer replaces personal data with placeholders: random codes of letters and digits, upper and lower case, about as long as the value they replace (e.g. `Pxdtk7Wmzfrnbqahc` for a 17-character name), so masked documents keep their layout. `mask_file` lists each placeholder with its type (person, organisation, email, phone, …) under `placeholders`; the text view repeats that list at the top. Older files may still have placeholders such as `PER_7K2M9QX4B`. The real values stay in an encrypted vault on this computer. You must never see them.
+The PII Masker app on this computer replaces personal data with placeholders: a type prefix (`PER_` person, `ORG_` organisation, `EML_` email, `PHN_` phone, `ADR_` address, `IDN_` ID, `ACC_` account, …) and random letters and digits, sized to take the same space as the value (e.g. `PER_m9wxrczbjkszj` for "a 17-character name"), so masked documents keep their layout. Their length varies. `mask_file` lists every placeholder with its type under `placeholders`; the text view repeats that list at the top. Older files may have fixed-length ones such as `PER_7K2M9QX4B`. The real values stay in an encrypted vault on this computer. You must never see them.
 
 ## Steps
 

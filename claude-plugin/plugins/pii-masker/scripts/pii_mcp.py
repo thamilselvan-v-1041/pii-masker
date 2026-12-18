@@ -19,8 +19,8 @@ TOOLS = [
     {"name": "mask_file",
      "description": ("Mask a local file (Excel, Word, PowerPoint, PDF, CSV, JSON, text, or a ZIP of these) on this computer. "
                      "Returns the path of a masked copy in the same format, plus a masked text view for Office/PDF files. "
-                     "Personal data is replaced with placeholders: random letter/digit codes (mixed case, about as long as the value, "
-                     "e.g. Pxdtk7Wmzfrnbqahc); `placeholders` lists each one with its type. Read and work only on the masked copy."),
+                     "Personal data is replaced with placeholders: a type prefix (PER_, ORG_, EML_, PHN_, ...) and random letters/digits, "
+                     "sized like the value (e.g. PER_m9wxrczbjkszj); `placeholders` lists each one with its type. Read and work only on the masked copy."),
      "inputSchema": {"type": "object", "required": ["path"], "properties": {
          "path": {"type": "string", "description": "Absolute path of the original file."},
          "project": {"type": "string", "description": "PII Masker project name (optional; default 'Claude workspace')."}}}},

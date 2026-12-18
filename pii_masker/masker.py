@@ -329,29 +329,35 @@ class UnmaskTransformer:
         """-> list of (start, end, raw, token|None, how)"""
         hits = []
         taken: list[tuple[int, int]] = []
-        for rx in (tk.TOKEN_RE, tk.LOOSE_TOKEN_RE):
-            for m in rx.finditer(text):
-                s, e = m.span()
-                if any(s < te and ts < e for ts, te in taken):
-                    continue
-                token, how = self.resolve(m.group(1), m.group(2))
-                if rx is tk.LOOSE_TOKEN_RE and token is None:
-                    continue  # loose matches only count when they resolve
-                taken.append((s, e))
-                hits.append((s, e, m.group(0), token, how))
+
+        def free(s, e):
+            return not any(s < te and ts < e for ts, te in taken)
+
+        # current placeholders first (by vault lookup): one with 9 characters after the type looks like a legacy one
         for s, e, raw, token, how in tk.find_new(text, self._known, self._lower):
-            if not any(s < te and ts < e for ts, te in taken):
-                hits.append((s, e, raw, token, how))
+            if free(s, e):
                 taken.append((s, e))
+                hits.append((s, e, raw, token, how))
         # one mistyped / swapped character: restored only when exactly one placeholder is that close
         for m in tk.WORD_RE.finditer(text):
             s, e, w = m.start(), m.end(), m.group(0)
-            if len(w) < 6 or any(s < te and ts < e for ts, te in taken) or not tk.looks_like_token(w):
+            if not free(s, e) or not tk.looks_like_token(w):
                 continue
             cands = [t for t in self._by_len.get(len(w), ()) if _near(t, w)]
             if len(cands) == 1:
                 taken.append((s, e))
                 hits.append((s, e, w, cands[0], "repaired"))
+        # legacy PER_XXXXXXXXX placeholders, by shape and checksum
+        for rx in (tk.TOKEN_RE, tk.LOOSE_TOKEN_RE):
+            for m in rx.finditer(text):
+                s, e = m.span()
+                if not free(s, e):
+                    continue
+                token, how = self.resolve(m.group(1), m.group(2))
+                if token is None and (rx is tk.LOOSE_TOKEN_RE or tk.looks_like_token(m.group(0))):
+                    continue  # loose matches only count when they resolve; a current-format word is not a legacy one
+                taken.append((s, e))
+                hits.append((s, e, m.group(0), token, how))
         return sorted(hits)
 
     def _reps(self, text: str) -> list[Replacement]:
