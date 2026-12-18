@@ -79,12 +79,48 @@ def test_mask_never_returns_or_exposes_pii(env):
 
     assert not no_pii(handler_for("x.xlsx").all_text(masked.read_bytes()))
     assert not no_pii(text.read_text()) and TOKEN.search(text.read_text())
-    # same file again: served from cache, same document
+    # the masked copy's name carries its document ID
+    assert masked.name.endswith(f"_masked_{body['document_id']}.xlsx")
+    # same file again: a new document with its own ID, same placeholders for the same values (project vault)
     again = c.post("/api/v1/mask", json={"path": str(src)}).json()
-    assert again["cached"] is True if "cached" in again else again["items"][0]["cached"]
-    assert again["document_id"] == body["document_id"]
+    assert again["document_id"] != body["document_id"] and Path(again["masked_path"]).name.endswith(f"_masked_{again['document_id']}.xlsx")
+    assert {x["placeholder"] for x in again["placeholders"]} == {x["placeholder"] for x in body["placeholders"]}
     # masking a masked copy is a no-op
     assert c.post("/api/v1/mask", json={"path": str(masked)}).json()["status"] == "already_masked"
+
+
+def test_unmask_files_result_under_the_id_in_its_name(env):
+    from docx import Document
+
+    c, app, tmp, inbox = env
+    src = inbox / "letter.docx"
+    src.write_bytes(ALL["sample.docx"]())
+    a = c.post("/api/v1/mask", json={"path": str(src)}).json()
+    b = c.post("/api/v1/mask", json={"path": str(src)}).json()
+    assert a["document_id"] != b["document_id"]
+    # an AI result that kept the first document's tag (and added words of its own) goes back to that document
+    d = Document()
+    d.add_paragraph("Summary for " + a["placeholders"][0]["placeholder"])
+    out = tmp / "ws_out"
+    out.mkdir(exist_ok=True)
+    res = out / f"letter_summary_masked_{a['document_id']}.docx"
+    d.save(res)
+    r = c.post("/api/v1/unmask", json={"path": str(res)}).json()
+    assert r["document_id"] == a["document_id"] and r["restored"] >= 1
+    assert r["unmasked_path"] is None or Path(r["unmasked_path"]).name == f"letter_summary_unmasked_{a['document_id']}.docx"
+
+
+def test_mask_after_trash_makes_a_new_visible_document(env):
+    c, app, _, inbox = env
+    src = inbox / "letter.docx"
+    src.write_bytes(ALL["sample.docx"]())
+    first = c.post("/api/v1/mask", json={"path": str(src)}).json()
+    store = _store(app)
+    pid = first["project"]["id"]
+    store.delete_document(first["document_id"])  # the user moves it to Trash in the app
+    again = c.post("/api/v1/mask", json={"path": str(src)}).json()
+    assert again["document_id"] != first["document_id"]
+    assert again["document_id"] in [d["id"] for d in store.documents(pid)]  # shows in the project's file list
 
 
 def test_unmask_writes_real_file_but_returns_no_pii(env):

@@ -15,7 +15,7 @@ The PII Masker app on this computer replaces personal data with placeholders: a 
    - Treat each placeholder as an opaque name. The same placeholder always means the same real value, so you can count, group, join and compare them.
    - Copy placeholders exactly: same letters, same upper/lower case, same digits, no extra spaces, never split over lines. Never invent new ones and never guess what they stand for. Don't re-case them, even in headings written in capitals.
    - Numbers, dates of business events, cities, products and job titles are usually left unmasked; use them normally.
-4. **Write results** into `<masked workspace>/output/` (from `pii_status`), in the format the user asked for (xlsx, docx, pptx, pdf, csv, md…). Keep placeholders wherever a person, company or contact detail appears.
+4. **Write results** into `<masked workspace>/output/` (from `pii_status`), in the format the user asked for (xlsx, docx, pptx, pdf, csv, md…). Keep placeholders wherever a person, company or contact detail appears. Every mask request makes a new document: its masked copy is named `<name>_masked_<document_id>`. Keep that `_masked_<document_id>` tag at the end of your output file's name (for example `Resume_enhanced_masked_<document_id>.docx`), so the result is filed under that document.
 5. **Unmask**: call `unmask_file` with your output path (and the `document_id` from `mask_file` when there was one source file). Report the counts it returns: placeholders found, restored, unknown.
 6. **Tell the user** where the real file is (`unmasked_path`, or `results_dir` when the name is withheld), what you did, and any unknown placeholders.
 

@@ -434,6 +434,21 @@ def create_app(data_dir: str | Path, port: int = 8765) -> FastAPI:
         store._event(v["project_id"], "opened", f"{v['filename']} (v{v['no']}, {v['kind']})")
         return {"ok": True}
 
+    @app.post("/api/documents/{did}/edit-in-claude")
+    def edit_in_claude(did: str):
+        """Open the Claude app installed on this computer, with this document's current masked copy attached.
+        Claude uses whatever model is selected there. The copy is named "<name>_masked_<document id>", so the file
+        Claude returns is filed under this same document when it is unmasked."""
+        from .api_v1 import _slug, _write_private
+
+        name, data = store.editable_copy(did)
+        doc = store.document(did)
+        target = Path(app.state.workspace["masked"]) / _slug(store.project(doc["project_id"])["name"]) / did / name
+        _write_private(target, data)
+        _open_in_claude(target)
+        store._event(doc["project_id"], "edit_in_claude", f"{doc['name']}: opened in the Claude app as {name}")
+        return {"ok": True, "document_id": did, "file": name, "path": str(target)}
+
     @app.post("/api/projects/{pid}/reveal")
     def reveal(pid: str):
         d = store.pdir(pid)
@@ -448,6 +463,26 @@ def create_app(data_dir: str | Path, port: int = 8765) -> FastAPI:
         return {"ok": True, "path": str(d)}
 
     return app
+
+
+def _open_in_claude(path: Path) -> None:
+    """Hand a file to the installed Claude desktop app, which opens with it attached."""
+    system = platform.system()
+    try:
+        if system == "Darwin":
+            r = subprocess.run(["open", "-a", "Claude", str(path)], capture_output=True, timeout=20)
+            if r.returncode != 0:
+                raise StoreError("The Claude app was not found. Install it from claude.ai/download, then try again.")
+        elif system == "Windows":
+            exe = next((p for p in (Path(os.environ.get("LOCALAPPDATA", "")) / "AnthropicClaude" / "claude.exe",
+                                    Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Claude" / "Claude.exe") if p.exists()), None)
+            if not exe:
+                raise StoreError("The Claude app was not found. Install it from claude.ai/download, then try again.")
+            subprocess.Popen([str(exe), str(path)])
+        else:
+            raise StoreError("Opening the Claude app is supported on Mac and Windows.")
+    except (OSError, subprocess.SubprocessError) as e:
+        raise StoreError(f"Could not open the Claude app: {e}") from e
 
 
 async def _run(fn, *args):

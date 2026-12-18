@@ -174,3 +174,38 @@ def test_open_in_app(client, monkeypatch):
     assert "results" in path and path.endswith(".docx") and os.path.getsize(path) > 0
     assert client.post("/api/versions/nope/open").status_code in (400, 404)
     assert TestClient(client.app).post(f"/api/versions/{vid}/open").status_code == 401  # web page token required
+
+
+def test_edit_in_claude_attaches_current_masked_copy_with_its_document_id(client, monkeypatch):
+    """Edit in Claude: hands the document's current masked copy (named with its document ID) to the Claude app;
+    the edited file Claude returns is filed under the same document by that ID."""
+    import pii_masker.app as appmod
+    from docx import Document
+
+    opened = []
+    monkeypatch.setattr(appmod, "_open_in_claude", lambda p: opened.append(p))
+    pid = client.post("/api/projects", json={"name": "Edit test"}).json()["id"]
+    files = [("files", ("letter.docx", ALL["sample.docx"](), "application/octet-stream"))]
+    doc = client.post(f"/api/projects/{pid}/documents", files=files).json()["documents"][0]
+    did = doc["id"]
+    masked = [v for v in doc["versions"] if v["kind"] == "masked"][-1]
+    assert masked["filename"] == f"letter_masked_{did}.docx"
+    r = client.post(f"/api/documents/{did}/edit-in-claude").json()
+    assert r["file"] == f"letter_masked_{did}.docx" and len(opened) == 1
+    path = opened[0]
+    assert "masked" in path.parts and "results" not in path.parts and path.read_bytes()
+    # Claude edits it and keeps the name: dropping it on "Unmask AI result" files it under the same document
+    d = Document(io.BytesIO(path.read_bytes()))
+    d.add_paragraph("Edited by Claude.")
+    buf = io.BytesIO()
+    d.save(buf)
+    up = client.post(f"/api/projects/{pid}/ai-results", files={"file": (path.name, buf.getvalue(), "application/octet-stream")}).json()
+    assert up["id"] == did and [v["kind"] for v in up["versions"]][-2:] == ["ai_result", "unmasked"]
+    assert up["versions"][-1]["filename"] == f"letter_unmasked_{did}.docx"
+    # the next edit starts from Claude's latest version, not the first masked copy
+    client.post(f"/api/documents/{did}/edit-in-claude")
+    assert b"Edited by Claude." in opened[-1].read_bytes() or "Edited by Claude." in "\n".join(
+        p.text for p in Document(io.BytesIO(opened[-1].read_bytes())).paragraphs)
+    # trashed documents are not opened
+    client.delete(f"/api/documents/{did}")
+    assert client.post(f"/api/documents/{did}/edit-in-claude").status_code == 400

@@ -62,6 +62,22 @@ def _id() -> str:
     return uuid.uuid4().hex[:12]
 
 
+# "<name>_masked_<document id>.docx" and "<name>_unmasked_<document id>.docx": every file says which document it belongs to.
+DOC_TAG_RE = re.compile(r"_(?:un)?masked_([0-9a-f]{12})(?![0-9a-f])")
+
+
+def doc_id_in_name(filename: str) -> str | None:
+    """The document ID a masked (or AI-made) file name carries, if any; the last one wins."""
+    found = DOC_TAG_RE.findall(Path(filename).stem)
+    return found[-1] if found else None
+
+
+def _base_stem(stem: str) -> str:
+    """The name without "_masked", "_masked_<id>", "_unmasked_<id>" tags (wherever an AI kept them)."""
+    stem = re.sub(r"_(?:un)?masked(?:_[0-9a-f]{12})?(?![0-9a-z])", "", stem)
+    return stem.strip("_") or "file"
+
+
 def _safe_name(name: str) -> str:
     name = os.path.basename(name or "file")
     name = re.sub(r"[^\w.\- ()\[\]]+", "_", name).strip() or "file"
@@ -399,7 +415,7 @@ class Store:
         out, report = mask_file(data, src["filename"], self.vault(pid), st, deny=deny, allow=allow)
         name = self.mask_name(pid, src["filename"])
         stem, ext = os.path.splitext(name)
-        v = self._add_version(pid, did, "masked", f"{stem}_masked{ext}", out, parent=source_vid, report=report,
+        v = self._add_version(pid, did, "masked", f"{_base_stem(stem)}_masked_{did}{ext}", out, parent=source_vid, report=report,
                               note="Masked" + (f" · {why}" if why else "") + ("" if report["leak_check"]["passed"] else " - LEAK CHECK FAILED"))
         self._event(pid, "document.masked", f"{doc['name']}: {report['total']} values, leak check "
                                             f"{'passed' if report['leak_check']['passed'] else 'FAILED'}")
@@ -410,6 +426,10 @@ class Store:
         handler_for(filename)
         if not data:
             raise StoreError("The file is empty.")
+        if not doc_id:  # "..._masked_<document id>.docx": the file says which document it came from
+            tagged = doc_id_in_name(filename)
+            if tagged and self._q("SELECT id FROM documents WHERE id=? AND project_id=? AND deleted_at IS NULL", (tagged, pid)):
+                doc_id = tagged
         if doc_id:
             doc = self.document(doc_id)
             if doc["project_id"] != pid:
@@ -422,6 +442,22 @@ class Store:
         self.unmask(ai["id"])
         return self.document(did)
 
+    def editable_copy(self, did: str) -> tuple[str, bytes]:
+        """The document's current masked content to edit with an AI: the latest AI result, or else the latest masked
+        copy. Both hold placeholders only, never real values. Named "<name>_masked_<document id><ext>"."""
+        doc = self.document(did)
+        if doc.get("deleted_at"):
+            raise StoreError("This file is in the trash. Restore it first.")
+        vs = [v for v in doc["versions"] if v["kind"] in ("masked", "ai_result")]
+        if not vs:
+            raise StoreError("This file has no masked copy yet.")
+        v = vs[-1]
+        if v["kind"] == "masked" and not (v.get("report") or {}).get("leak_check", {}).get("passed"):
+            raise StoreError("The masked copy failed its leak check, so it is not sent to an AI. Review it first.")
+        _, data = self.read_version(v["id"])
+        stem, ext = os.path.splitext(v["filename"])
+        return f"{_base_stem(stem)}_masked_{did}{ext}", data
+
     def unmask(self, ai_vid: str) -> dict:
         src, data = self.read_version(ai_vid)
         pid = src["project_id"]
@@ -429,8 +465,8 @@ class Store:
         out, report = unmask_file(data, src["filename"], self.vault(pid), st)
         name = self.unmask_name(pid, src["filename"])
         stem, ext = os.path.splitext(name)
-        stem = re.sub(r"_masked$", "", stem)
-        v = self._add_version(pid, src["document_id"], "unmasked", f"{stem}_unmasked{ext}", out, parent=ai_vid, report=report,
+        did = src["document_id"]
+        v = self._add_version(pid, did, "unmasked", f"{_base_stem(stem)}_unmasked_{did}{ext}", out, parent=ai_vid, report=report,
                               note=f"Unmasked: {report['resolved']}/{report['found']} placeholders restored")
         self._event(pid, "document.unmasked", f"{src['filename']}: {report['resolved']}/{report['found']} restored, "
                                               f"{report['unknown_count']} unknown")

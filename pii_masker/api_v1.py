@@ -15,7 +15,6 @@ Fail closed: any error, unsupported file or failed leak check returns an error a
 
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import secrets
@@ -31,7 +30,7 @@ from . import tokens as tk
 from . import __version__
 from .archive import expand
 from .formats import SUPPORTED, handler_for
-from .store import Store, StoreError
+from .store import Store, StoreError, doc_id_in_name
 
 PREFIX = "/api/v1"
 DEFAULT_PROJECT = "Claude workspace"
@@ -226,24 +225,13 @@ def register(app: FastAPI, store: Store, data_dir: Path, run) -> None:
     def ext_ok(p: Path) -> bool:
         return p.suffix.lower() in SUPPORTED or p.suffix.lower() == ".zip"
 
-    def cached_masked(pid: str, sha: str) -> dict | None:
-        rows = store._q("SELECT id, document_id FROM versions WHERE project_id=? AND kind='original' AND sha256=? "
-                        "AND deleted_at IS NULL ORDER BY created DESC", (pid, sha))
-        for r in rows:
-            masked = [v for v in store.versions(r["document_id"]) if v["kind"] == "masked" and v["parent_id"] == r["id"]]
-            if masked:
-                return masked[-1]
-        return None
-
     def mask_one(pid: str, proj_slug: str, name: str, data: bytes, text_view: bool) -> dict:
-        sha = hashlib.sha256(data).hexdigest()
-        m = cached_masked(pid, sha)
-        cached = m is not None
-        if not cached:
-            doc = store.add_original(pid, name, data)
-            m = [v for v in doc["versions"] if v["kind"] == "masked"][-1]
+        # Every request is a new document with its own ID, even for a file masked before: results never get filed
+        # under an earlier (or trashed) document. The project's vault still gives the same value the same placeholder.
+        doc = store.add_original(pid, name, data)
+        m = [v for v in doc["versions"] if v["kind"] == "masked"][-1]
         rep = _safe_mask_report(m["report"])
-        base = {"name": m["filename"], "document_id": m["document_id"], "version_id": m["id"], "cached": cached, "report": rep}
+        base = {"name": m["filename"], "document_id": m["document_id"], "version_id": m["id"], "report": rep}
         if not rep["leak_check_passed"]:
             # fail closed: nothing is written where Claude can read it
             return {**base, "status": "blocked", "error": "Leak check failed: masked copy still contains PII. Review it in the app."}
@@ -333,7 +321,7 @@ def register(app: FastAPI, store: Store, data_dir: Path, run) -> None:
                 log(request, "mask", str(p) if len(items) == 1 else f"{p} :: {it['name']}", it["status"], t0, proj["id"],
                     it.get("document_id"), src, it.get("version_id"),
                     {"values_masked": it["report"]["values_masked"], "by_type": it["report"]["by_type"],
-                     "cached": it.get("cached"), "text_view": bool(it.get("text_path"))})
+                     "text_view": bool(it.get("text_path"))})
         resp = {"status": status, "project": {"id": proj["id"], "name": proj["name"]}, "items": items}
         if len(items) == 1 and ok:  # convenience for the common single-file case
             resp.update({k: ok[0][k] for k in ("masked_path", "text_path", "document_id", "version_id", "report", "placeholders")})
@@ -360,6 +348,10 @@ def register(app: FastAPI, store: Store, data_dir: Path, run) -> None:
             # anywhere else an AI session could read the real values back
             raise HTTPException(400, "Unmasked files can only be written inside the results folder.")
         doc_id = body.document_id
+        if not doc_id:  # the document ID in the file name ("..._masked_<id>.docx"), when it is one of this project's
+            tagged = doc_id_in_name(p.name)
+            if tagged and any(d["id"] == tagged for d in store.documents(proj["id"])):
+                doc_id = tagged
         if not doc_id:  # attach to the file it came from when the name matches a masked copy
             stem = re.sub(r"[\s_\-()]+", "", p.stem.casefold())
             for d in store.documents(proj["id"]):

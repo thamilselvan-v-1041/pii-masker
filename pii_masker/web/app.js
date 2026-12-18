@@ -234,9 +234,10 @@
         const r = m.report || {};
         sub = `${r.leak_check?.passed ? `<span class="status ok">✓ Safe for AI</span>` : `<span class="status bad">✕ Leak check failed</span>`}
                <span>${r.total ?? 0} values masked</span>`;
-        acts = `<button class="btn small" data-act="preview" data-v="${m.id}">Preview</button>
+        acts = `<button class="btn small primary" data-act="editClaude" title="Open the Claude app with this file's current masked copy attached (document ${d.id})">✎ Edit in Claude</button>
+                <button class="btn small" data-act="preview" data-v="${m.id}">Preview</button>
                 <button class="btn small" data-act="prompt" data-v="${m.id}" title="Copy instructions to paste into Claude / ChatGPT">Copy AI prompt</button>
-                <button class="btn small primary" data-act="download" data-v="${m.id}">⬇ Masked file</button>`;
+                <button class="btn small" data-act="download" data-v="${m.id}">⬇ Masked file</button>`;
       } else {
         sub = orig ? `<span class="status warn"><span class="mini-spin"></span> Masking…</span>` : `<span class="tag">New file from AI</span>`;
       }
@@ -297,6 +298,9 @@
         const res = await api("GET", `/api/versions/${vid}/download`, undefined, true);
         const name = await saveBlob(res, ver.filename);
         toast(`Downloaded ${name}`, "ok");
+      } else if (act === "editClaude") {
+        const r = await api("POST", `/api/documents/${did}/edit-in-claude`);
+        toast(`Opening Claude with ${r.file}. When Claude returns the edited file, drop it on “Unmask AI result”: the ID in its name files it under this document.`, "ok");
       } else if (act === "openApp") {
         await api("POST", `/api/versions/${vid}/open`);
         toast(`Opening ${ver.filename} in ${appFor(ver.filename)}…`, "ok");
