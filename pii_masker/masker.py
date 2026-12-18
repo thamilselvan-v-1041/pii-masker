@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from . import tokens as tk
 from .detect import NUMERIC_PII_TYPES, PLACEHOLDER_VALUES, Detector, Span
 from .detect.engine import STOP_ENTITIES, merge_spans
+from .detect.names import hint_spans, title_name
 from .detect.public import BRANDS, PRODUCTS
 
 _NAMELIKE_PRODUCTS = {"zoom", "signal"}  # also surnames / words in names: keep them as name parts
@@ -159,6 +160,7 @@ class MaskTransformer:
         self.detector = detector
         self.stats = MaskStats()
         self._known: KnownMatcher | None = None
+        self.filename_hints: list[str] = []  # name words from a person's file name (detect.names.file_name_hints)
 
     # ---- helpers
     def _is_part(self, value: str) -> bool:
@@ -190,6 +192,30 @@ class MaskTransformer:
         s = raw.index(val) if val else 0
         return Span(s, s + len(val), u.col_type, 1.0, "header", val)
 
+    def _context_names(self, units: list[Unit], pass1: list[list[Span]]) -> None:
+        """Names with no label or title: a name alone on one of the first lines ("Kavya Raghunathan" heading a
+        resume), and the person's name from the file name ("Resume_Kavya_Raghunathan.docx")."""
+        def free(i: int, s: int, e: int) -> bool:
+            return not any(sp.start < e and s < sp.end for sp in pass1[i])
+
+        def add(i: int, s: int, e: int, source: str) -> None:
+            val = units[i].text[s:e]
+            if val.strip().casefold() in self.detector.allow or val.strip() in self.vault.tokens or not free(i, s, e):
+                return
+            pass1[i].append(Span(s, e, "PER", 0.9, source, val))
+
+        prose = [i for i, u in enumerate(units) if u.text and u.text.strip() and not u.is_header and not u.col_type
+                 and not u.numeric]
+        for i in prose[:3]:
+            r = title_name(units[i].text)
+            if r:
+                add(i, r[0], r[1], "title")
+        if self.filename_hints:
+            for i, u in enumerate(units):
+                if u.text and not (u.numeric and not u.col_type):
+                    for s, e in hint_spans(u.text, self.filename_hints):
+                        add(i, s, e, "file name")
+
     # ---- main api
     def replacements(self, units: list[Unit]) -> list[list[Replacement]]:
         pass1: list[list[Span]] = [[] for _ in units]
@@ -218,6 +244,7 @@ class MaskTransformer:
                 if sp:
                     spans = [sp]
             pass1[i] = spans
+        self._context_names(units, pass1)
         # register
         for i, spans in enumerate(pass1):
             for sp in spans:

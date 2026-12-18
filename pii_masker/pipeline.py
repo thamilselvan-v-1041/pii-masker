@@ -6,6 +6,7 @@ import time
 
 from . import tokens as tk
 from .detect import Detector, Settings
+from .detect.names import file_name_hints, hint_leaks
 from .formats import handler_for
 from .masker import MaskTransformer, UnmaskTransformer, leak_scan
 from .vault import Vault
@@ -15,11 +16,14 @@ def mask_file(data: bytes, filename: str, vault: Vault, settings: Settings, deny
     t0 = time.time()
     h = handler_for(filename)
     tr = MaskTransformer(vault, Detector(settings, deny=deny, allow=allow))
+    tr.filename_hints = file_name_hints(filename)
     res = h.process(data, tr, settings)
     vault.save()
     # Leak check on the finished file, every text location (not just what we edited).
     blob = h.all_text(res.data) if hasattr(h, "all_text") else h.extract_text(res.data)
     leaks = leak_scan(vault, blob)
+    # the person a file is named after must not still be named in it (a missed name fails the check)
+    leaks = sorted(set(leaks) | set(hint_leaks(blob, tr.filename_hints)))
     report = {
         "mode": "mask",
         "format": h.label,
