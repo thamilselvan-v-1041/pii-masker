@@ -300,8 +300,8 @@ namespace PIIMasker
             var steps = new[]
             {
                 new[] { "python", "Checking Python…", "Python 3.10 or newer is needed and could not be set up. Install it from python.org, then try again." },
-                new[] { "packages", "Installing packages (the first time takes a few minutes)…", "Could not install the Python packages PII Masker needs. Check your internet connection, then try again." },
-                new[] { "model", "Downloading the name-detection model…", "Could not download the name-detection model. Check your internet connection, then try again." },
+                new[] { "packages", "Downloading and installing packages and the name model (about 100 MB, the first time only)…", "Could not install the Python packages PII Masker needs. Check your internet connection, then try again." },
+                new[] { "model", "Checking the name-detection model…", "Could not download the name-detection model. Check your internet connection, then try again." },
             };
             for (int i = 0; i < steps.Length; i++)
             {

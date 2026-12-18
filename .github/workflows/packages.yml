@@ -1,0 +1,73 @@
+# Bundles every Python package PII Masker needs (and the name models) into one file per platform, published on the
+# "packages" release. The installers download that one file from GitHub instead of ~60 files from PyPI, which is much
+# faster on networks where PyPI is slow. Rebuilt whenever requirements.txt changes.
+name: Package bundles
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "requirements.txt"
+      - ".github/workflows/packages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  PYTHON: "3.12"
+  MODELS: "en_core_web_sm en_core_web_md"
+  MODELS_VERSION: "3.8.0"  # matches spacy>=3.8,<3.9 in requirements.txt
+
+jobs:
+  bundle:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # macOS 12 or later (the oldest macOS PII Masker supports); markers are evaluated on a Mac
+          - { os: macos-latest, name: macos-arm64, platform: "macosx_12_0_arm64" }
+          - { os: macos-latest, name: macos-x86_64, platform: "macosx_12_0_x86_64" }
+          - { os: windows-latest, name: windows-x64, platform: "win_amd64" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON }}
+
+      - name: Download wheels
+        shell: bash
+        run: |
+          models=""
+          for m in $MODELS; do
+            models="$models https://github.com/explosion/spacy-models/releases/download/$m-$MODELS_VERSION/$m-$MODELS_VERSION-py3-none-any.whl"
+          done
+          python -m pip download -q -d wheels --only-binary=:all: \
+            --platform "${{ matrix.platform }}" --python-version "$PYTHON" --implementation cp \
+            -r requirements.txt $models
+          python -c "import hashlib; print(hashlib.sha256(open('requirements.txt','rb').read().replace(b'\r\n', b'\n')).hexdigest())" > wheels/requirements.sha256
+          ls wheels | wc -l; du -sh wheels
+
+      - name: Pack
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            7z a -tzip "packages-${{ matrix.name }}.zip" ./wheels/* > /dev/null
+          else
+            tar -czf "packages-${{ matrix.name }}.tar.gz" -C wheels .
+          fi
+          ls -la packages-*
+
+      - name: Publish on the "packages" release
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view packages > /dev/null 2>&1 || \
+            gh release create packages --title "Package bundles" \
+              --notes "Python packages for the PII Masker installers (built from requirements.txt). Not an app release." \
+              --latest=false || true
+          gh release upload packages packages-${{ matrix.name }}.* --clobber

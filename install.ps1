@@ -15,8 +15,12 @@
 param([switch]$Start, [switch]$NoPlugin, [switch]$InstallClaude, [switch]$Small, [switch]$Large, [string]$Step = "")
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
-# Download without keeping copies in pip's or uv's shared cache, so nothing is left behind outside this folder.
-$env:PIP_NO_CACHE_DIR = "1"; $env:UV_NO_CACHE = "1"; $env:PYTHONUTF8 = "1"
+# Downloads are kept in .tools\cache inside the app folder, so updates are quick and uninstalling leaves nothing behind.
+$env:PIP_NO_CACHE_DIR = "1"; $env:PYTHONUTF8 = "1"
+$SpacyModelsVersion = "3.8.0"  # matches spacy>=3.8,<3.9 in requirements.txt
+# All packages for Windows in one file on GitHub (built by .github/workflows/packages.yml for Python 3.12):
+# much faster than ~60 downloads from PyPI on networks where PyPI is slow.
+$BundleUrl = "https://github.com/thamilselvan-v-1041/pii-masker/releases/download/packages/packages-windows-x64.zip"
 $env:Path = "$env:Path;$env:USERPROFILE\.local\bin;$env:LOCALAPPDATA\Programs\claude"
 
 $RepoUrl = "https://github.com/thamilselvan-v-1041/pii-masker.git"
@@ -69,18 +73,35 @@ function Find-Python {
     }
     return $null
 }
+# uv downloads packages in parallel (several times faster than pip on slow networks): one on PATH, else a private copy.
+function Get-Uv {
+    $tools = Join-Path $script:AppDir ".tools"
+    $uv = Join-Path $tools "uv.exe"
+    if (Test-Path $uv) { return $uv }
+    $cmd = Get-Command uv -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    try {
+        New-Item -ItemType Directory -Force $tools | Out-Null
+        $zip = Join-Path $tools "uv.zip"
+        Invoke-WebRequest "https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip" -OutFile $zip
+        Expand-Archive $zip -DestinationPath $tools -Force; Remove-Item $zip
+    } catch { return $null }
+    if (Test-Path $uv) { return $uv }
+    return $null
+}
+function Get-ModelChoice {
+    $saved = ""
+    if (Test-Path .env) { $saved = (Get-Content .env | Where-Object { $_ -match "^PII_MASKER_NER_MODEL=" } | Select-Object -Last 1) -replace "^PII_MASKER_NER_MODEL=", "" }
+    if ($Model) { return $Model } elseif ($saved) { return $saved } else { return "en_core_web_md" }
+}
 function Do-Python {
     $py = Find-Python
     if (-not $py) {
         Say "Python 3.10+ not found; installing a private copy into .tools"
         $tools = Join-Path $script:AppDir ".tools"
         New-Item -ItemType Directory -Force $tools | Out-Null
-        $uv = Join-Path $tools "uv.exe"
-        if (-not (Test-Path $uv)) {
-            $zip = Join-Path $tools "uv.zip"
-            Invoke-WebRequest "https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip" -OutFile $zip
-            Expand-Archive $zip -DestinationPath $tools -Force; Remove-Item $zip
-        }
+        $uv = Get-Uv
+        if (-not $uv) { Fail "Could not download Python. Install Python 3.10+ from https://www.python.org/downloads/ and run this again." }
         $env:UV_PYTHON_INSTALL_DIR = Join-Path $tools "python"
         & $uv python install -q 3.12
         if ($LASTEXITCODE -ne 0) { Fail "Could not install Python." }
@@ -94,7 +115,75 @@ function Do-Python {
 }
 
 # 3. Private environment (.venv) with the app's packages.
+function Get-ReqHash {
+    $text = [System.IO.File]::ReadAllText((Join-Path $script:AppDir "requirements.txt")) -replace "`r", ""
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    return (($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($text)) | ForEach-Object { $_.ToString("x2") }) -join "")
+}
+
+# Fast path: Python 3.12 and every package from GitHub (two downloads). Returns $false to fall back to PyPI.
+function Install-Bundle($m) {
+    if ($env:PROCESSOR_ARCHITECTURE -ne "AMD64") { return $false }
+    $uv = Get-Uv
+    if (-not $uv) { return $false }
+    $tools = Join-Path $script:AppDir ".tools"
+    $want = Get-ReqHash
+    $done = Join-Path $tools "packages.done"
+    $vpy = Join-Path $script:AppDir ".venv\Scripts\python.exe"
+    if ((Test-Path $done) -and ((Get-Content $done -Raw).Trim() -eq $want) -and (Test-Path $vpy)) {
+        & $vpy -c "import $m" 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) { return $true }
+    }
+    # The bundle is for Python 3.12: build a new environment next to the current one and swap it in when it works.
+    $env:UV_PYTHON_INSTALL_DIR = Join-Path $tools "python"
+    & $uv python install -q 3.12 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { return $false }
+    $py = (& $uv python find 3.12 2>$null | Select-Object -Last 1)
+    if ($LASTEXITCODE -ne 0 -or -not $py) { return $false }
+    $py = $py.Trim()
+    $pk = Join-Path $tools "packages"; $zip = Join-Path $tools "packages.zip"
+    $new = Join-Path $script:AppDir ".venv.new"; $old = Join-Path $script:AppDir ".venv.old"
+    foreach ($d in @($pk, $zip, $new)) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
+    try {
+        Invoke-WebRequest $BundleUrl -OutFile $zip -UseBasicParsing
+        Expand-Archive $zip -DestinationPath $pk -Force
+    } catch { foreach ($d in @($pk, $zip)) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }; return $false }
+    Remove-Item -Force $zip
+    $sumFile = Join-Path $pk "requirements.sha256"
+    if (-not (Test-Path $sumFile) -or (Get-Content $sumFile -Raw).Trim() -ne $want) {  # not rebuilt yet
+        Remove-Item -Recurse -Force $pk; return $false
+    }
+    $ok = $false
+    & $uv venv -q --seed --relocatable --python $py $new 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+        $npy = Join-Path $new "Scripts\python.exe"
+        & $uv pip install -q --python $npy --no-index --find-links $pk -r requirements.txt $m | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            & $npy -c "import fitz, spacy, fastapi, $m" 2>$null | Out-Null
+            $ok = ($LASTEXITCODE -eq 0)
+        }
+    }
+    Remove-Item -Recurse -Force $pk
+    if (-not $ok) { if (Test-Path $new) { Remove-Item -Recurse -Force $new }; return $false }
+    try {  # fails if the app is running from the old environment: then keep it and use the slower way
+        if (Test-Path $old) { Remove-Item -Recurse -Force $old }
+        $venv = Join-Path $script:AppDir ".venv"
+        if (Test-Path $venv) { Rename-Item $venv ".venv.old" }
+        Rename-Item $new ".venv"
+        if (Test-Path $old) { Remove-Item -Recurse -Force $old -ErrorAction SilentlyContinue }
+    } catch {
+        if (-not (Test-Path (Join-Path $script:AppDir ".venv")) -and (Test-Path $old)) { Rename-Item $old ".venv" }
+        if (Test-Path $new) { Remove-Item -Recurse -Force $new -ErrorAction SilentlyContinue }
+        return $false
+    }
+    Set-Content $done $want | Out-Null
+    return $true
+}
+
 function Do-Packages {
+    Say "Installing packages (the first time takes a few minutes)"
+    $m0 = Get-ModelChoice
+    if (Install-Bundle $m0) { Ok "Installed in .venv"; return }
     if (-not $script:Py) { Do-Python | Out-Null }
     $vpy = Join-Path $script:AppDir ".venv\Scripts\python.exe"
     if (-not (Test-Path $vpy)) {
@@ -103,9 +192,18 @@ function Do-Packages {
         & $script:Py.Exe @a
         if ($LASTEXITCODE -ne 0) { Fail "Could not create .venv." }
     }
-    Say "Installing packages (the first time takes a few minutes)"
-    & $vpy -m pip install -q --disable-pip-version-check --upgrade pip
-    & $vpy -m pip install -q --disable-pip-version-check -r requirements.txt
+    $m = Get-ModelChoice
+    $extra = @()
+    & $vpy -c "import $m" 2>$null
+    if ($LASTEXITCODE -ne 0) { $extra = @("https://github.com/explosion/spacy-models/releases/download/$m-$SpacyModelsVersion/$m-$SpacyModelsVersion-py3-none-any.whl") }
+    $uv = Get-Uv
+    if ($uv) {
+        $env:UV_CACHE_DIR = Join-Path $script:AppDir ".tools\cache"
+        & $uv pip install -q --python $vpy -r requirements.txt @extra
+        if ($LASTEXITCODE -eq 0) { Ok "Installed in .venv"; return }
+    }
+    Say "Fast install not available; using pip (slower)"
+    & $vpy -m pip install -q --disable-pip-version-check -r requirements.txt @extra
     if ($LASTEXITCODE -ne 0) { Fail "Package install failed." }
     Ok "Installed in .venv"
 }
@@ -114,10 +212,8 @@ function Do-Packages {
 function Do-Model {
     $vpy = Join-Path $script:AppDir ".venv\Scripts\python.exe"
     if (-not (Test-Path $vpy)) { Fail "Packages are not installed yet." }
-    $saved = ""
-    if (Test-Path .env) { $saved = (Get-Content .env | Where-Object { $_ -match "^PII_MASKER_NER_MODEL=" } | Select-Object -Last 1) -replace "^PII_MASKER_NER_MODEL=", "" }
-    $m = if ($Model) { $Model } elseif ($saved) { $saved } else { "en_core_web_md" }
-    & $vpy -c "import $m" 2>$null
+    $m = Get-ModelChoice
+    & $vpy -c "import $m" 2>$null  # normally installed with the packages already
     if ($LASTEXITCODE -ne 0) {
         Say "Downloading the name-detection model $m"
         & $vpy -m spacy download $m | Out-Null

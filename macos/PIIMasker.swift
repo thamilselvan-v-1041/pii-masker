@@ -271,9 +271,9 @@ final class InstallerWindow: NSWindowController {
         let steps: [(String, String, String)] = [
             ("python", "Checking Python…",
              "Python 3.10 or newer is needed and could not be set up. Install it from python.org, then try again."),
-            ("packages", "Installing packages (the first time takes a few minutes)…",
+            ("packages", "Downloading and installing packages and the name model (about 100 MB, the first time only)…",
              "Could not install the Python packages PII Masker needs. Check your internet connection, then try again."),
-            ("model", "Downloading the name-detection model…",
+            ("model", "Checking the name-detection model…",
              "Could not download the name-detection model. Check your internet connection, then try again."),
         ]
         for (i, (name, text, help)) in steps.enumerated() {

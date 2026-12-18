@@ -13,8 +13,13 @@
 # Run it again at any time to update; finished steps are skipped.
 set -euo pipefail
 export PATH="$PATH:$HOME/.local/bin:$HOME/.claude/local:/opt/homebrew/bin:/usr/local/bin"
-# Download without keeping copies in pip's or uv's shared cache, so nothing is left behind outside this folder.
-export PIP_NO_CACHE_DIR=1 UV_NO_CACHE=1
+# Downloads are kept in .tools/cache inside the app folder (not in a shared cache), so updates and reinstalls of the
+# packages are quick and uninstalling (which removes the folder) leaves nothing behind.
+export PIP_NO_CACHE_DIR=1
+SPACY_MODELS_VERSION=3.8.0  # matches spacy>=3.8,<3.9 in requirements.txt
+# All packages for this computer in one file on GitHub (built by .github/workflows/packages.yml for Python 3.12):
+# much faster than ~60 downloads from PyPI on networks where PyPI is slow.
+BUNDLE_URL="https://github.com/thamilselvan-v-1041/pii-masker/releases/download/packages"
 
 REPO_URL="https://github.com/thamilselvan-v-1041/pii-masker.git"
 START_DIR="$(pwd)"
@@ -87,24 +92,80 @@ do_python() {
   ok "$("$PY" --version)"
 }
 
-# 3. Private Python environment (.venv) with the app's packages.
+# uv downloads packages in parallel (several times faster than pip on slow networks): one on PATH, else a private copy.
+find_uv() {
+  UV=""
+  if [ -x .tools/uv ]; then UV="$PWD/.tools/uv"; elif command -v uv >/dev/null 2>&1; then UV="$(command -v uv)"; fi
+  if [ -z "$UV" ]; then
+    mkdir -p .tools
+    curl -fsSL https://astral.sh/uv/install.sh | env UV_INSTALL_DIR="$PWD/.tools" UV_NO_MODIFY_PATH=1 sh >/dev/null 2>&1 \
+      && [ -x .tools/uv ] && UV="$PWD/.tools/uv"
+  fi
+  [ -n "$UV" ]
+}
+model_choice() {
+  local saved=""; [ -f .env ] && saved="$(sed -n 's/^PII_MASKER_NER_MODEL=//p' .env | tail -1)"
+  echo "${MODEL:-${saved:-en_core_web_md}}"
+}
+
+req_hash() { tr -d '\r' < requirements.txt | shasum -a 256 | cut -d' ' -f1; }
+
+# Fast path: Python 3.12 and every package from GitHub (two downloads). Returns 1 to fall back to PyPI.
+bundle_install() {
+  local m="$1" plat
+  case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64) plat=macos-arm64 ;; Darwin-x86_64) plat=macos-x86_64 ;; *) return 1 ;;
+  esac
+  find_uv || return 1
+  local want; want="$(req_hash)" || return 1
+  # already installed from the bundle for these requirements, with the chosen model
+  if [ "$(cat .tools/packages.done 2>/dev/null)" = "$want" ] && .venv/bin/python -c "import $m" 2>/dev/null; then return 0; fi
+  # The bundle is for Python 3.12: build a new environment next to the current one and swap it in when it works.
+  local py; UV_PYTHON_INSTALL_DIR="$PWD/.tools/python" "$UV" python install -q 3.12 >/dev/null 2>&1 || return 1
+  py="$(UV_PYTHON_INSTALL_DIR="$PWD/.tools/python" "$UV" python find 3.12 2>/dev/null)" || return 1
+  rm -rf .tools/packages .tools/packages.tar.gz .venv.new; mkdir -p .tools/packages
+  if ! curl -fsSL --retry 2 -o .tools/packages.tar.gz "$BUNDLE_URL/packages-$plat.tar.gz" \
+      || ! tar -xzf .tools/packages.tar.gz -C .tools/packages \
+      || [ "$(cat .tools/packages/requirements.sha256 2>/dev/null)" != "$want" ]; then  # missing, or not rebuilt yet
+    rm -rf .tools/packages .tools/packages.tar.gz; return 1
+  fi
+  rm -f .tools/packages.tar.gz
+  local rc=0
+  "$UV" venv -q --seed --relocatable --python "$py" .venv.new >/dev/null 2>&1 \
+    && "$UV" pip install -q --python .venv.new/bin/python --no-index --find-links .tools/packages -r requirements.txt "$m" \
+    && .venv.new/bin/python -c "import fitz, spacy, fastapi, $m" >/dev/null 2>&1 || rc=1
+  rm -rf .tools/packages
+  if [ $rc != 0 ]; then rm -rf .venv.new; return 1; fi
+  rm -rf .venv.old; [ -d .venv ] && mv .venv .venv.old
+  mv .venv.new .venv && rm -rf .venv.old  # relocatable environment: it works under its new name
+  echo "$want" > .tools/packages.done
+}
+
+# 3. Private Python environment (.venv) with the app's packages and the name model.
 do_packages() {
   step 3/6 "Packages (first time: a few minutes)"
+  local m; m="$(model_choice)"
+  if bundle_install "$m"; then ok "Installed in .venv"; return 0; fi
   if [ ! -x .venv/bin/python ]; then
     find_python || do_python
     "$PY" -m venv .venv || fail "Could not create .venv. On Debian/Ubuntu: sudo apt install python3-venv"
   fi
-  .venv/bin/python -m pip install -q --disable-pip-version-check --upgrade pip
-  .venv/bin/python -m pip install -q --disable-pip-version-check -r requirements.txt
+  local wheel="https://github.com/explosion/spacy-models/releases/download/$m-$SPACY_MODELS_VERSION/$m-$SPACY_MODELS_VERSION-py3-none-any.whl"
+  local extra=""; .venv/bin/python -c "import $m" 2>/dev/null || extra="$wheel"
+  if find_uv && UV_CACHE_DIR="$PWD/.tools/cache" "$UV" pip install -q --python .venv/bin/python -r requirements.txt $extra; then
+    ok "Installed in .venv"
+    return 0
+  fi
+  warn "Fast install not available; using pip (slower)"
+  .venv/bin/python -m pip install -q --disable-pip-version-check -r requirements.txt $extra || fail "Package install failed."
   ok "Installed in .venv"
 }
 
 # 4. Name-detection model; the choice is saved in .env for start.sh.
 do_model() {
   step 4/6 "Name model"
-  local saved=""; [ -f .env ] && saved="$(sed -n 's/^PII_MASKER_NER_MODEL=//p' .env | tail -1)"
-  MODEL="${MODEL:-${saved:-en_core_web_md}}"
-  if ! .venv/bin/python -c "import $MODEL" 2>/dev/null; then
+  MODEL="$(model_choice)"
+  if ! .venv/bin/python -c "import $MODEL" 2>/dev/null; then  # normally installed with the packages already
     .venv/bin/python -m spacy download "$MODEL" >/dev/null || fail "Could not download the name model $MODEL"
   fi
   if [ -f .env ]; then grep -v '^PII_MASKER_NER_MODEL=' .env > .env.tmp || true; mv .env.tmp .env; fi

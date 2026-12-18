@@ -1,6 +1,6 @@
 # Runtime packages for the app. Test and sample tools are in requirements-dev.txt.
 fastapi>=0.115
-uvicorn[standard]>=0.30
+uvicorn>=0.30
 python-multipart>=0.0.9
 openpyxl>=3.1
 python-docx>=1.1
@@ -10,7 +10,7 @@ pymupdf>=1.24,<2
 lxml>=5.0
 cryptography>=42
 keyring>=25
-spacy>=3.8
+spacy>=3.8,<3.9
 # Local OCR for scanned PDFs: Apple Vision on macOS (most accurate), RapidOCR elsewhere
 pyobjc-framework-Vision>=10; sys_platform == "darwin"
 pyobjc-framework-Quartz>=10; sys_platform == "darwin"
