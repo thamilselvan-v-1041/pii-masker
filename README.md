@@ -4,6 +4,8 @@ Mask customer PII before giving files to Claude or ChatGPT, then restore the rea
 
 **Motto: real PII never leaves this computer.** The AI only sees placeholders such as `PER_m9wxrczbjkszj`: a type (`PER_` person, `EML_` email, `PHN_` phone…) and random letters and digits, taking the same space as the value they replace (English, Tamil, Hindi…), so documents keep their layout. They are never fake names or phone numbers, so they can't belong to a real person.
 
+Personal data is found in English, Tamil and Hindi documents: Tamil and Hindi names, addresses, accounts and IDs are found after labels (பெயர்:, முகவரி:, नाम:, पता:…), titles (திரு., श्री…) and relation words (த/பெ, पुत्री…), and in columns with Tamil or Hindi headers. A Tamil or Hindi name in running text with no such cue is not found: add it to the project's always-mask list.
+
 ## Downloads
 
 | Operating system | Download |

@@ -10,6 +10,7 @@ import os
 import re
 from dataclasses import dataclass, field
 
+from .indic import INDIC_RE, header_type, indic_spans
 from .patterns import find_patterns
 from .places import KNOWN_PLACES
 from .public import is_money, is_public, is_role_or_skill
@@ -79,6 +80,8 @@ def classify_header(h: str) -> str | None:
     s = re.sub(r"[_\s]+", " ", str(h)).strip().casefold()
     if not s or len(s) > 60:
         return None
+    if INDIC_RE.search(s):
+        return header_type(s)  # Tamil / Hindi column header
     for t, r in _STRONG_RE:
         if r.search(s):
             return t
@@ -376,6 +379,8 @@ class Detector:
                 out.append(Span(cl[0], cl[1], "PER", 0.7, "rule"))
         for m in _ADDR_RE.finditer(text):
             out.append(Span(m.start(1), m.end(1), "ADR", 0.8, "rule"))
+        if INDIC_RE.search(text):
+            out.extend(Span(*x) for x in indic_spans(text))
         for rx in (_CUE_BEFORE_RE, _CUE_AFTER_RE):
             for m in rx.finditer(text):
                 cue = text[m.start(): m.start(1)].strip(" \t,:").casefold()
@@ -414,8 +419,8 @@ class Detector:
                             if re.fullmatch(_NM + r"(?:[ \t]+" + _NM + r"){1,2}", ent.text.strip()) and \
                                     _name_candidate(chunk, ent.start_char, ent.end_char):
                                 et = "PER"
-                        if not et:
-                            continue
+                        if not et or INDIC_RE.search(ent.text):
+                            continue  # the English model cannot read Tamil / Hindi: those come from the label rules
                         cl = _clean_entity(chunk, ent.start_char, ent.end_char)
                         if not cl:
                             continue
