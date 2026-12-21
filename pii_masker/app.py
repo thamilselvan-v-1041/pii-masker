@@ -127,7 +127,8 @@ def create_app(data_dir: str | Path, port: int = 8765) -> FastAPI:
 
         status = (f"en_core_web_{engine._NLP.meta.get('name', '').split('_')[-1]}" if engine._NLP is not None
                   else ("unavailable" if engine._NLP_FAILED else "loading"))
-        return {"version": __version__, "supported": SUPPORTED + [".zip"], "kinds": KINDS, "data_dir": str(store.dir), "ner_model": status}
+        return {"version": __version__, "supported": SUPPORTED + [".zip"], "kinds": KINDS, "data_dir": str(store.dir), "ner_model": status,
+                "claude_app": claude_app() is not None}
 
     # ------------------------------------------------------------------ Claude masking on/off (on while the server runs)
     @app.get("/api/plugin")
@@ -465,20 +466,40 @@ def create_app(data_dir: str | Path, port: int = 8765) -> FastAPI:
     return app
 
 
+def claude_app() -> Path | None:
+    """Where the Claude desktop app is installed on this computer, or None (the page then offers Claude on the web)."""
+    system = platform.system()
+    if system == "Darwin":
+        for d in (Path("/Applications"), Path.home() / "Applications"):
+            if (d / "Claude.app").exists():
+                return d / "Claude.app"
+        try:  # installed somewhere else: ask Spotlight by bundle id
+            r = subprocess.run(["mdfind", "kMDItemCFBundleIdentifier == 'com.anthropic.claudefordesktop'"],
+                               capture_output=True, text=True, timeout=3)
+            first = next((ln for ln in r.stdout.splitlines() if ln.endswith(".app")), None)
+            return Path(first) if first else None
+        except (OSError, subprocess.SubprocessError):
+            return None
+    if system == "Windows":
+        base = Path(os.environ.get("LOCALAPPDATA", ""))
+        return next((p for p in (base / "AnthropicClaude" / "claude.exe", base / "Programs" / "Claude" / "Claude.exe")
+                     if p.exists()), None)
+    return None
+
+
 def _open_in_claude(path: Path) -> None:
     """Hand a file to the installed Claude desktop app, which opens with it attached."""
     system = platform.system()
+    app = claude_app()
     try:
+        if not app:
+            raise StoreError("The Claude app is not installed. Use Claude on the web instead, or install the app from claude.ai/download.")
         if system == "Darwin":
-            r = subprocess.run(["open", "-a", "Claude", str(path)], capture_output=True, timeout=20)
+            r = subprocess.run(["open", "-a", str(app), str(path)], capture_output=True, timeout=20)
             if r.returncode != 0:
-                raise StoreError("The Claude app was not found. Install it from claude.ai/download, then try again.")
+                raise StoreError("The Claude app could not be opened. Use Claude on the web instead.")
         elif system == "Windows":
-            exe = next((p for p in (Path(os.environ.get("LOCALAPPDATA", "")) / "AnthropicClaude" / "claude.exe",
-                                    Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Claude" / "Claude.exe") if p.exists()), None)
-            if not exe:
-                raise StoreError("The Claude app was not found. Install it from claude.ai/download, then try again.")
-            subprocess.Popen([str(exe), str(path)])
+            subprocess.Popen([str(app), str(path)])
         else:
             raise StoreError("Opening the Claude app is supported on Mac and Windows.")
     except (OSError, subprocess.SubprocessError) as e:

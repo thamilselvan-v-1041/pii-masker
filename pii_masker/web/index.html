@@ -51,13 +51,14 @@
           <div class="menu">
             <button class="tool" id="moreBtn" title="More"><span>⋯</span>More</button>
             <div class="menu-pop" id="moreMenu" hidden>
-              <button data-act="history">Activity history</button>
-              <button data-act="trash">Trash</button>
-              <button data-act="settings">Project settings</button>
-              <button data-act="refresh">Update masking to current rules</button>
-              <button data-act="reveal">Open project folder</button>
+              <div class="menu-label">Project</div>
+              <button data-act="history"><span class="mi">◷</span><span>Activity history<small>Everything masked and unmasked</small></span></button>
+              <button data-act="settings"><span class="mi">⚙</span><span>Project settings<small>Name and masking options</small></span></button>
+              <button data-act="refresh"><span class="mi">↻</span><span>Re-mask all files<small>Apply the current rules to every file</small></span></button>
+              <button data-act="reveal"><span class="mi">▤</span><span>Open project folder<small>Masked copies on this computer</small></span></button>
+              <button data-act="trash"><span class="mi">♲</span><span>Trash<small>Deleted files and versions</small></span></button>
               <hr>
-              <button data-act="deleteProject" class="danger">Delete project</button>
+              <button data-act="deleteProject" class="danger"><span class="mi">🗑</span><span>Delete project<small>Moves it to Deleted projects</small></span></button>
             </div>
           </div>
         </div>
@@ -77,7 +78,7 @@
           <div class="a-step">2</div>
           <div class="a-body">
             <h3>Unmask AI result</h3>
-            <p>Drop the file Claude or ChatGPT returned</p>
+            <p>Drop the file Claude, ChatGPT or Gemini returned</p>
             <small><button class="link-btn" id="copyPromptBtn">Copy AI prompt</button> to send with the masked file</small>
           </div>
           <div class="a-icon">⬆</div>

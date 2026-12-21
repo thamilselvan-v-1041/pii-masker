@@ -11,6 +11,7 @@
   // ------------------------------------------------------------------ helpers
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmtSize = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+  const fmtShort = (t) => new Date(t * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const fmtTime = (t) => new Date(t * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -57,7 +58,8 @@
     try { return await fn(); } catch (e) { toast(e.message, "bad"); throw e; } finally { $("#busy").hidden = true; }
   }
 
-  function modal(title, bodyHtml, buttons = []) {
+  function modal(title, bodyHtml, buttons = [], opts = {}) {
+    $("#modal .modal-box").classList.toggle("narrow", !!opts.narrow);
     $("#modalTitle").textContent = title;
     $("#modalBody").innerHTML = bodyHtml;
     const foot = $("#modalFoot");
@@ -109,6 +111,7 @@
     ms.className = `pill ${m === "loading" || m === "unavailable" ? "warn" : "ok"}`;
     ms.title = m === "loading" ? "The name-detection model is loading" : `Name detection: ${m}`;
     if (m === "loading") setTimeout(loadMeta, 2500);
+    if (state.docs) renderDocs();   // Claude app or Claude on the web, now that the server has said
   }
 
   // ------------------------------------------------------------------ projects
@@ -206,16 +209,73 @@
     txt: "text editor", text: "text editor", log: "text editor", md: "text editor", markdown: "text editor",
     json: "text editor", xml: "text editor" })[(n.split(".").pop() || "").toLowerCase()] || "app";
 
-  function rowFor(v, label) {
-    return `<div class="doc-row"><span class="arrow">↳</span>
-      <div><div class="rn"><span class="kind ${v.kind}">${esc(label)}</span> <span class="fname">${esc(v.filename)}</span></div>
-        <div class="doc-sub">${statusOf(v)}</div></div>
-      <div class="doc-acts">
-        <button class="btn small" data-act="preview" data-v="${v.id}" title="Text-only preview">Preview</button>
-        <button class="btn small" data-act="openApp" data-v="${v.id}" title="See the full layout and design">Open in ${appFor(v.filename)}</button>
-        ${v.report ? `<button class="btn small" data-act="report" data-v="${v.id}">Report</button>` : ""}
-        <button class="btn small ${v.kind === "unmasked" ? "primary" : ""}" data-act="download" data-v="${v.id}">⬇ ${v.kind === "unmasked" ? "Unmasked file" : "Download"}</button>
-      </div></div>`;
+  const kindName = (n) => ({ Word: "Word document", Excel: "Spreadsheet", PowerPoint: "Presentation", "PDF viewer": "PDF",
+    browser: "Web page", Mail: "Email", "text editor": "Text file" })[appFor(n)] || "File";
+
+  // One pane of a file card: a labelled stage, its status, the file it holds and its buttons (main one first).
+  function pane(step, title, hint, body) {
+    return `<section class="pane">
+      <div class="pane-head"><span class="pane-step">${step}</span><span class="pane-title">${title}</span><span class="pane-hint">${hint}</span></div>
+      ${body}</section>`;
+  }
+  const fileLine = (v) => `<div class="pane-file" title="${esc(v.filename)}"><span class="fname">${esc(v.filename)}</span></div>`;
+  const util = (act, label, v, title = "") =>
+    `<button class="util" data-act="${act}"${v ? ` data-v="${v.id}"` : ""}${title ? ` title="${esc(title)}"` : ""}>${label}</button>`;
+  const btn = (act, label, v, extra = "", title = "", attrs = "") =>
+    `<button class="btn small ${extra}" data-act="${act}"${v ? ` data-v="${v.id}"` : ""}${title ? ` title="${esc(title)}"` : ""}${attrs}>${label}</button>`;
+
+  function aiPane(d, m, ai, orig) {
+    const hint = "Only placeholders, safe to share";
+    if (m) {
+      const r = m.report || {}, ok = r.leak_check?.passed;
+      return pane("1", "For AI", hint, `
+        <div class="pane-status">${ok ? `<span class="status ok">✓ Safe for AI</span>` : `<span class="status bad">✕ Leak check failed</span>`}
+          <span class="muted">${r.total ?? 0} values masked</span></div>
+        ${fileLine(m)}
+        <div class="pane-acts"><span class="acts-label">Work on it in</span>
+          ${state.meta?.claude_app === false
+            ? btn("webAI", "Claude ↗", m, "primary", "Save the masked copy, copy the instructions and open Claude on the web", ' data-ai="claude"')
+            : btn("editClaude", "Claude app", null, "primary", `Open the Claude app with this masked copy attached (document ${d.id})`)}
+          ${btn("webAI", "ChatGPT ↗", m, "", "Save the masked copy, copy the instructions and open ChatGPT on the web", ' data-ai="chatgpt"')}
+          ${btn("webAI", "Gemini ↗", m, "", "Save the masked copy, copy the instructions and open Gemini on the web", ' data-ai="gemini"')}
+        </div>
+        <div class="pane-utils">
+          ${util("prompt", "Copy AI prompt", m, "Instructions to paste into any AI with the masked file")}
+          ${util("preview", "Preview", m)}
+          ${util("download", "Download", m)}
+        </div>`);
+    }
+    if (orig) return pane("1", "For AI", hint, `<div class="pane-status"><span class="status warn"><span class="mini-spin"></span> Masking…</span></div>`);
+    if (ai) return pane("1", "For AI", "Made by AI, with placeholders", `
+        <div class="pane-status"><span class="status neutral">AI result</span><span class="muted">no original file</span></div>
+        ${fileLine(ai)}
+        <div class="pane-acts">${btn("download", "⬇ Download", ai, "primary")}</div>
+        <div class="pane-utils">${util("preview", "Preview", ai)}</div>`);
+    return pane("1", "For AI", hint, `<div class="pane-empty">Nothing masked yet.</div>`);
+  }
+
+  function realPane(d, un, ai) {
+    const hint = "Real values, stays on this computer";
+    if (un) {
+      const r = un.report || {}, cls = r.unknown_count ? "warn" : "ok";
+      return pane("2", "Real values", hint, `
+        <div class="pane-status"><span class="status ${cls}">${r.unknown_count ? "!" : "✓"} ${r.resolved ?? 0}/${r.found ?? 0} restored</span>
+          ${r.unknown_count ? `<span class="muted">${r.unknown_count} unknown placeholders</span>` : `<span class="muted">${r.accuracy ?? 100}%</span>`}</div>
+        ${fileLine(un)}
+        <div class="pane-acts">
+          ${btn("download", "⬇ Download", un, "primary")}
+          ${btn("openApp", `Open in ${appFor(un.filename)}`, un, "", "See the full layout and design")}
+        </div>
+        <div class="pane-utils">
+          ${util("preview", "Preview", un)}
+          ${un.report ? util("report", "Restore report", un) : ""}
+        </div>`);
+    }
+    return pane("2", "Real values", hint, `
+      <button class="pane-drop" data-act="result">
+        <span class="pd-icon">⬆</span>
+        <span><b>Upload the AI's result</b><br><span class="muted">${ai ? "Unmasking it puts the real values back" : "The file Claude, ChatGPT or Gemini sent back"}</span></span>
+      </button>`);
   }
 
   function renderDocs() {
@@ -229,51 +289,70 @@
     $("#docList").innerHTML = docs.map((d) => {
       const m = latest(d, "masked"), ai = latest(d, "ai_result"), un = latest(d, "unmasked"), orig = latest(d, "original");
       const ext = extOf(d.name);
-      let sub, acts = "";
-      if (m) {
-        const r = m.report || {};
-        sub = `${r.leak_check?.passed ? `<span class="status ok">✓ Safe for AI</span>` : `<span class="status bad">✕ Leak check failed</span>`}
-               <span>${r.total ?? 0} values masked</span>`;
-        acts = `<button class="btn small primary" data-act="editClaude" title="Open the Claude app with this file's current masked copy attached (document ${d.id})">✎ Edit in Claude</button>
-                <button class="btn small" data-act="preview" data-v="${m.id}">Preview</button>
-                <button class="btn small" data-act="prompt" data-v="${m.id}" title="Copy instructions to paste into Claude / ChatGPT">Copy AI prompt</button>
-                <button class="btn small" data-act="download" data-v="${m.id}">⬇ Masked file</button>`;
-      } else {
-        sub = orig ? `<span class="status warn"><span class="mini-spin"></span> Masking…</span>` : `<span class="tag">New file from AI</span>`;
-      }
-      const rows = [];
-      if (un) rows.push(rowFor(un, "Unmasked result"));
-      else if (ai) rows.push(rowFor(ai, "AI result"));
-      const open = state.open.has(d.id);
-      return `<div class="doc" data-doc="${d.id}">
-        <div class="doc-main"><div class="ext ${ext}">${ext === "other" ? "file" : ext}</div>
-          <div><div class="doc-title" title="${esc(d.name)}">${esc(d.name)}</div><div class="doc-sub">${sub}</div></div>
-          <div class="doc-acts">${acts}</div></div>
-        ${rows.join("")}
-        <div class="doc-foot">
-          <button class="link-btn" data-act="versions">${open ? "▾" : "▸"} History (${d.versions.length})</button>
-          <button class="link-btn" data-act="result">⬆ Upload AI result</button>
-          ${orig ? `<button class="link-btn" data-act="remask" title="Mask again with the current rules">↻ Re-mask</button>` : ""}
-          <span class="spacer"></span>
-          <button class="link-btn danger" data-act="trashDoc">Delete</button>
-        </div>
-        ${open ? `<table class="versions">${d.versions.map((v) => `
+      const last = d.versions[d.versions.length - 1];
+      const open = state.open.has(d.id), menu = state.menuDoc === d.id;
+      return `<article class="doc" data-doc="${d.id}">
+        <header class="doc-head">
+          <div class="ext ${ext}">${ext === "other" ? "file" : ext}</div>
+          <div class="doc-id">
+            <div class="doc-title" title="${esc(d.name)}">${esc(d.name)}</div>
+            <div class="doc-meta">${kindName(d.name)}${orig ? "" : " · made by AI"} · updated ${last ? fmtTime(last.created) : ""} · <span class="mono">ID ${d.id}</span></div>
+          </div>
+          <div class="doc-tools">
+            <button class="chip-btn ${open ? "on" : ""}" data-act="versions" title="All versions of this file">History · ${d.versions.length}</button>
+            <div class="menu">
+              <button class="icon-btn" data-act="more" title="More actions" aria-label="More actions">⋯</button>
+              ${menu ? `<div class="menu-pop doc-menu">
+                <button data-act="result"><span class="mi">⬆</span><span>Upload AI result<small>Unmask a file the AI returned</small></span></button>
+                ${orig ? `<button data-act="remask"><span class="mi">↻</span><span>Mask again<small>Use the current rules</small></span></button>` : ""}
+                <hr><button class="danger" data-act="trashDoc"><span class="mi">🗑</span><span>Delete file<small>Moves it and its versions to trash</small></span></button></div>` : ""}
+            </div>
+          </div>
+        </header>
+        <div class="panes">${aiPane(d, m, ai, orig)}${realPane(d, un, ai)}</div>
+        ${open ? `<table class="versions"><thead><tr><th></th><th>Ver.</th><th>Kind</th><th>File</th><th class="when">Saved</th><th></th></tr></thead><tbody>${d.versions.map((v) => `
           <tr data-v="${v.id}">
             <td class="sel">${["masked", "ai_result"].includes(v.kind) ? `<input type="checkbox" data-sel="${v.id}" ${state.selected.has(v.id) ? "checked" : ""} title="Select for sharing">` : ""}</td>
             <td class="vno">v${v.no}</td>
             <td><span class="kind ${v.kind}">${esc(v.kind_label)}</span></td>
-            <td class="fname">${esc(v.filename)}</td>
-            <td class="size">${fmtSize(v.size)}</td>
-            <td class="when">${fmtTime(v.created)}</td>
+            <td class="fname" title="${esc(v.filename)} · ${fmtSize(v.size)}">${esc(v.filename)}</td>
+            <td class="when">${fmtShort(v.created)}</td>
             <td class="acts">
-              <button class="btn small" data-act="preview">Preview</button>
-              <button class="btn small" data-act="openApp" title="Open in ${appFor(v.filename)} to see the full layout and design">Open</button>
-              <button class="btn small" data-act="download">Download</button>
-              <button class="btn small danger" data-act="trashVer" title="Move this version to trash">🗑</button>
+              <button class="util" data-act="preview">Preview</button>
+              <button class="util" data-act="openApp" title="Open in ${appFor(v.filename)} to see the full layout and design">Open</button>
+              <button class="util" data-act="download">Download</button>
+              <button class="util danger" data-act="trashVer" title="Move this version to trash">Delete</button>
             </td>
-          </tr>`).join("")}</table>` : ""}
-      </div>`;
+          </tr>`).join("")}</tbody></table>` : ""}
+      </article>`;
     }).join("");
+  }
+
+  // ChatGPT / Gemini on the web cannot reach this computer: save the masked copy, copy the instructions,
+  // then open the site from a button in the dialog (a click, so the browser does not block the new tab).
+  const WEB_AI = {
+    claude: { name: "Claude", url: "https://claude.ai/new" },
+    chatgpt: { name: "ChatGPT", url: "https://chatgpt.com/" },
+    gemini: { name: "Gemini", url: "https://gemini.google.com/app" },
+  };
+  async function sendToWebAI(key, ver) {
+    const ai = WEB_AI[key];
+    if (!ai || !ver) return;
+    const { prompt } = await api("GET", `/api/prompt?filename=${encodeURIComponent(ver.filename)}`);
+    await copyText(prompt);
+    const res = await api("GET", `/api/versions/${ver.id}/download`, undefined, true);
+    const name = await saveBlob(res, ver.filename);
+    modal(`Work on this file in ${ai.name}`, `
+      <ol class="steps">
+        <li class="done"><b>Masked copy saved</b><span>${esc(name)} is in your Downloads folder. It holds only placeholders.</span></li>
+        <li class="done"><b>Instructions copied</b><span>They tell ${ai.name} to keep every placeholder exactly as written.</span></li>
+        <li><b>In ${ai.name}</b><span>Attach the masked copy, paste the instructions (⌘V / Ctrl+V), then type your request. Ask for a file back.</span></li>
+        <li><b>Back here</b><span>Drop the file ${ai.name} returns on <b>Unmask AI result</b> to put the real values back.</span></li>
+      </ol>
+      <p class="callout warn">Attach only the masked copy. Never attach or paste the original file.</p>`,
+      [{ label: "Close", onClick: closeModal },
+       { label: `Open ${ai.name} ↗`, cls: "primary", onClick: () => { window.open(ai.url, "_blank", "noopener"); closeModal(); } }],
+      { narrow: true });
   }
 
   $("#docSearch").oninput = renderDocs;
@@ -291,7 +370,12 @@
     const ver = doc?.versions.find((v) => v.id === vid);
     const act = btn.dataset.act;
     try {
-      if (act === "versions") {
+      if (act !== "more" && state.menuDoc) { state.menuDoc = null; renderDocs(); }
+      if (act === "more") {
+        e.stopPropagation();
+        state.menuDoc = state.menuDoc === did ? null : did;
+        renderDocs();
+      } else if (act === "versions") {
         state.open.has(did) ? state.open.delete(did) : state.open.add(did);
         renderDocs();
       } else if (act === "download") {
@@ -301,6 +385,8 @@
       } else if (act === "editClaude") {
         const r = await api("POST", `/api/documents/${did}/edit-in-claude`);
         toast(`Opening Claude with ${r.file}. When Claude returns the edited file, drop it on “Unmask AI result”: the ID in its name files it under this document.`, "ok");
+      } else if (act === "webAI") {
+        await sendToWebAI(btn.dataset.ai, ver);
       } else if (act === "openApp") {
         await api("POST", `/api/versions/${vid}/open`);
         toast(`Opening ${ver.filename} in ${appFor(ver.filename)}…`, "ok");
@@ -551,7 +637,10 @@
   };
 
   $("#moreBtn").onclick = (e) => { e.stopPropagation(); $("#moreMenu").hidden = !$("#moreMenu").hidden; };
-  document.addEventListener("click", () => { $("#moreMenu").hidden = true; });
+  document.addEventListener("click", (e) => {
+    $("#moreMenu").hidden = true;
+    if (state.menuDoc && !e.target.closest(".doc-menu, [data-act=more]")) { state.menuDoc = null; renderDocs(); }
+  });
   $$(".toolbar > .tool[data-act]").forEach((b) => { b.onclick = () => (TOOLS[b.dataset.act] || (() => {}))().catch((err) => toast(err.message, "bad")); });
   $("#moreMenu").addEventListener("click", async (e) => {
     const act = e.target.closest("button")?.dataset.act;

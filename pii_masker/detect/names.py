@@ -50,6 +50,11 @@ PERSON_FILE_WORDS = {
 # Words in such file names that are not the person's name.
 FILE_FILLER = HEADING_WORDS | PERSON_FILE_WORDS | {
     "masked", "unmasked", "copy", "scan", "scanned", "signed", "doc", "docx", "pdf", "v", "rev", "edit", "edited",
+    # Everyday business words that sit next to a person word in file names ("Vendor_Contract_Review").
+    "vendor", "supplier", "client", "customer", "partner", "project", "sales", "report", "summary", "board", "final",
+    "draft", "budget", "invoice", "policy", "plan", "team", "company", "quarterly", "monthly", "annual", "weekly",
+    "sample", "template", "new", "old", "updated", "revised", "latest", "version", "service", "services", "lease",
+    "rental", "purchase", "order", "quote", "quotation", "proposal", "notes", "meeting", "minutes", "legal", "terms",
 }
 
 _WORD = r"[A-Z][A-Za-z'\-]*\.?|[A-Z]\."  # "Kavya", "O'Neil", "K."
@@ -92,6 +97,21 @@ def file_name_hints(filename: str) -> list[str]:
     if not any(w.casefold() in PERSON_FILE_WORDS for w in words):
         return []
     return [w for w in words if w.isalpha() and len(w) >= 3 and w.casefold() not in FILE_FILLER]
+
+
+def confirmed_hints(texts: list[str], hints: list[str]) -> list[str]:
+    """The file-name name words, but only when the document itself writes them together as a full name
+    ("Kavya Raghunathan" in the text of "Resume_Kavya_Raghunathan.docx"). A lone word from the file name
+    ("Vendor" in "Vendor_Contract_Review.docx") is too often an ordinary word to mask on its own."""
+    if len({h.casefold() for h in hints}) < 2:
+        return []
+    alt = "|".join(re.escape(h) for h in sorted(set(hints), key=len, reverse=True))
+    full = re.compile(rf"(?<![A-Za-z])(?:{alt})(?:[\s.]+(?:{alt}))+(?![A-Za-z])", re.I)
+    for t in texts:
+        for m in full.finditer(t or ""):
+            if len({w.casefold() for w in re.findall(r"[A-Za-z]+", m.group(0))}) >= 2:
+                return hints
+    return []
 
 
 def hint_spans(text: str, hints: list[str]) -> list[tuple[int, int]]:

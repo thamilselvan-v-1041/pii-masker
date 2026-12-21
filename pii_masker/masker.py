@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from . import tokens as tk
 from .detect import NUMERIC_PII_TYPES, PLACEHOLDER_VALUES, Detector, Span
 from .detect.engine import STOP_ENTITIES, merge_spans
-from .detect.names import hint_spans, title_name
+from .detect.names import confirmed_hints, hint_spans, title_name
 from .detect.public import BRANDS, PRODUCTS
 
 _NAMELIKE_PRODUCTS = {"zoom", "signal"}  # also surnames / words in names: keep them as name parts
@@ -210,6 +210,8 @@ class MaskTransformer:
             r = title_name(units[i].text)
             if r:
                 add(i, r[0], r[1], "title")
+        # Kept only when the full name is in the document; the pipeline's leak check then uses the same words.
+        self.filename_hints = confirmed_hints([u.text for u in units], self.filename_hints)
         if self.filename_hints:
             for i, u in enumerate(units):
                 if u.text and not (u.numeric and not u.col_type):

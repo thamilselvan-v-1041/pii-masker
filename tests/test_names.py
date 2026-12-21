@@ -9,7 +9,7 @@ from cryptography.fernet import Fernet
 os.environ["PII_MASKER_KEYSTORE"] = "file"
 
 from pii_masker.detect import Settings  # noqa: E402
-from pii_masker.detect.names import file_name_hints, hint_spans, title_name  # noqa: E402
+from pii_masker.detect.names import confirmed_hints, file_name_hints, hint_spans, title_name  # noqa: E402
 from pii_masker.formats import handler_for  # noqa: E402
 from pii_masker.pipeline import mask_file  # noqa: E402
 from pii_masker.vault import Vault  # noqa: E402
@@ -82,7 +82,7 @@ def test_name_from_file_name_in_body_text(vault):
 
 def test_leak_check_fails_when_the_file_names_person_is_still_named(vault):
     # a lowercase mention is not masked as a name, so the check must catch it
-    doc = _docx(["Objective", "a finance role for kavya in 2025."])
+    doc = _docx(["Kavya Raghunathan", "Objective", "a finance role for kavya in 2025."])
     _, rep = mask_file(doc, "Resume_Kavya_Raghunathan.docx", vault, Settings())
     assert not rep["leak_check"]["passed"] and "Kavya" in rep["leak_check"]["values_found"]
 
@@ -92,3 +92,20 @@ def test_plain_documents_unchanged(vault):
     out, rep = mask_file(doc, "Sales_Report_Q3.docx", vault, Settings())
     text = handler_for("x.docx").all_text(out)
     assert "Quarterly Sales Report" in text and rep["total"] == 0 and rep["leak_check"]["passed"]
+
+
+def test_file_name_words_need_the_full_name_in_the_document():
+    assert confirmed_hints(["Kavya Raghunathan", "Profile"], ["Kavya", "Raghunathan"]) == ["Kavya", "Raghunathan"]
+    assert confirmed_hints(["Kavya joined in 2020."], ["Kavya", "Raghunathan"]) == []
+    assert confirmed_hints(["Lotus Fabrication supplies the parts."], ["Lotus"]) == []
+    assert file_name_hints("Vendor_Contract_Review.docx") == []   # everyday words are never name hints
+
+
+@pytest.mark.parametrize("name,lines", [
+    ("Vendor_Contract_Review.docx", ["Vendor contract review", "The vendor delivers parts each month."]),
+    ("Lotus_Supply_Agreement.docx", ["Supply agreement", "Lotus Fabrication supplies the castings."]),
+])
+def test_ordinary_file_name_words_stay(vault, name, lines):
+    out, rep = mask_file(_docx(lines), name, vault, Settings())
+    text = handler_for("x.docx").all_text(out)
+    assert lines[0] in text and rep["leak_check"]["passed"], text

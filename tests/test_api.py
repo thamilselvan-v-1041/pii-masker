@@ -1,6 +1,7 @@
 import io
 import os
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -209,3 +210,15 @@ def test_edit_in_claude_attaches_current_masked_copy_with_its_document_id(client
     # trashed documents are not opened
     client.delete(f"/api/documents/{did}")
     assert client.post(f"/api/documents/{did}/edit-in-claude").status_code == 400
+
+
+def test_meta_says_whether_the_claude_app_is_installed(client, monkeypatch):
+    """The page offers "Claude app" when it is installed, else Claude on the web; opening a missing app says so."""
+    import pii_masker.app as appmod
+
+    monkeypatch.setattr(appmod, "claude_app", lambda: None)
+    assert client.get("/api/meta").json()["claude_app"] is False
+    with pytest.raises(appmod.StoreError, match="not installed"):
+        appmod._open_in_claude(Path("x.docx"))
+    monkeypatch.setattr(appmod, "claude_app", lambda: Path("/Applications/Claude.app"))
+    assert client.get("/api/meta").json()["claude_app"] is True
