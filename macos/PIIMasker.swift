@@ -545,6 +545,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// After a successful uninstall: no Dock icon now, no Dock pin, no opening at login, no saved app settings.
+    func leaveDockAndLogin() {
+        setLoginItem(false)
+        if let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id) }
+        NSApp.setActivationPolicy(.accessory)
+        removeDockPin()   // quick; done before the app can quit
+    }
+
     @objc func toggleAutoServer() {
         let on = !autoServer
         UserDefaults.standard.set(on, forKey: AppDelegate.autoKey)
@@ -755,6 +763,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.async {
                 if rc != 0 { return self.notify("Uninstall did not finish", out) }
                 Install.dir = nil
+                self.leaveDockAndLogin()
                 let b = NSAlert()
                 b.messageText = "PII Masker is uninstalled"
                 b.informativeText = "Move this menu bar app to the Trash as well?"
@@ -764,6 +773,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 } else { NSApp.terminate(nil) }
             }
         }
+    }
+}
+
+/// Takes PII Masker out of the Dock's kept apps ("Options → Keep in Dock"), then restarts the Dock to show it.
+func removeDockPin() {
+    guard let id = Bundle.main.bundleIdentifier else { return }
+    let exp = Process(), pipe = Pipe()
+    exp.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
+    exp.arguments = ["export", "com.apple.dock", "-"]
+    exp.standardOutput = pipe
+    guard (try? exp.run()) != nil else { return }
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    exp.waitUntilExit()
+    guard exp.terminationStatus == 0,
+          var dock = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
+          let apps = dock["persistent-apps"] as? [[String: Any]] else { return }
+    let kept = apps.filter { (($0["tile-data"] as? [String: Any])?["bundle-identifier"] as? String) != id }
+    guard kept.count != apps.count else { return }   // not pinned: leave the Dock alone
+    dock["persistent-apps"] = kept
+    guard let out = try? PropertyListSerialization.data(fromPropertyList: dock, format: .xml, options: 0) else { return }
+    let imp = Process(), inPipe = Pipe()
+    imp.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
+    imp.arguments = ["import", "com.apple.dock", "-"]
+    imp.standardInput = inPipe
+    guard (try? imp.run()) != nil else { return }
+    inPipe.fileHandleForWriting.write(out); try? inPipe.fileHandleForWriting.close()
+    imp.waitUntilExit()
+    if imp.terminationStatus == 0 {
+        let k = Process()
+        k.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
+        k.arguments = ["Dock"]   // the Dock restarts at once with the changed list
+        try? k.run(); k.waitUntilExit()
     }
 }
 
