@@ -438,6 +438,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var pluginInstalled: Bool?   // nil = not checked yet / Claude Code missing
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        // An updated copy keeps the Dock as the previous copy had it; then keep noting it, for the next update.
+        DispatchQueue.global(qos: .utility).async { DockPin.restoreAfterUpdate() }
+        Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { _ in DispatchQueue.global(qos: .utility).async { DockPin.remember() } }
         item.autosaveName = "PIIMaskerStatusItem"
         setIcon(running: false)
         // Keep the icon in step with the server: filled mask = running, outline = stopped.
@@ -548,9 +551,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// After a successful uninstall: no Dock icon now, no Dock pin, no opening at login, no saved app settings.
     func leaveDockAndLogin() {
         setLoginItem(false)
+        DockPin.skipRemember = true
         if let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id) }
         NSApp.setActivationPolicy(.accessory)
-        removeDockPin()   // quick; done before the app can quit
+        DockPin.remove()   // quick; done before the app can quit
     }
 
     @objc func toggleAutoServer() {
@@ -592,6 +596,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for i in menu.items { m.addItem(i.copy() as! NSMenuItem) }
         return m
     }
+
+    func applicationWillTerminate(_ n: Notification) { DockPin.remember() }
 
     /// Opening the app again (Finder, Spotlight, Launchpad): installer if not installed, else the menu at the pointer.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -776,35 +782,97 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 
-/// Takes PII Masker out of the Dock's kept apps ("Options → Keep in Dock"), then restarts the Dock to show it.
-func removeDockPin() {
-    guard let id = Bundle.main.bundleIdentifier else { return }
-    let exp = Process(), pipe = Pipe()
-    exp.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
-    exp.arguments = ["export", "com.apple.dock", "-"]
-    exp.standardOutput = pipe
-    guard (try? exp.run()) != nil else { return }
-    let data = pipe.fileHandleForReading.readDataToEndOfFile()
-    exp.waitUntilExit()
-    guard exp.terminationStatus == 0,
-          var dock = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
-          let apps = dock["persistent-apps"] as? [[String: Any]] else { return }
-    let kept = apps.filter { (($0["tile-data"] as? [String: Any])?["bundle-identifier"] as? String) != id }
-    guard kept.count != apps.count else { return }   // not pinned: leave the Dock alone
-    dock["persistent-apps"] = kept
-    guard let out = try? PropertyListSerialization.data(fromPropertyList: dock, format: .xml, options: 0) else { return }
-    let imp = Process(), inPipe = Pipe()
-    imp.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
-    imp.arguments = ["import", "com.apple.dock", "-"]
-    imp.standardInput = inPipe
-    guard (try? imp.run()) != nil else { return }
-    inPipe.fileHandleForWriting.write(out); try? inPipe.fileHandleForWriting.close()
-    imp.waitUntilExit()
-    if imp.terminationStatus == 0 {
+// MARK: - Dock pin ("Keep in Dock")
+
+/// PII Masker's entry in the Dock's kept apps: kept as it was across updates, removed on uninstall.
+enum DockPin {
+    static var id: String { Bundle.main.bundleIdentifier ?? "io.github.thamilselvan-v-1041.pii-masker" }
+    static let pinnedKey = "dockPinned", indexKey = "dockIndex", buildKey = "lastAppBuild"
+    static var skipRemember = false   // set by uninstall, which clears the app's settings
+    static var domain = "com.apple.dock"   // tests point this at a copy
+
+    static func read() -> [String: Any]? {
+        let p = Process(), pipe = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
+        p.arguments = ["export", domain, "-"]
+        p.standardOutput = pipe
+        guard (try? p.run()) != nil else { return nil }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        guard p.terminationStatus == 0 else { return nil }
+        return (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
+    }
+
+    /// Saves the Dock list and restarts the Dock so it shows the change at once.
+    @discardableResult static func write(_ dock: [String: Any]) -> Bool {
+        guard let out = try? PropertyListSerialization.data(fromPropertyList: dock, format: .xml, options: 0) else { return false }
+        let p = Process(), pipe = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
+        p.arguments = ["import", domain, "-"]
+        p.standardInput = pipe
+        guard (try? p.run()) != nil else { return false }
+        pipe.fileHandleForWriting.write(out); try? pipe.fileHandleForWriting.close()
+        p.waitUntilExit()
+        guard p.terminationStatus == 0 else { return false }
+        guard domain == "com.apple.dock" else { return true }
         let k = Process()
         k.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
-        k.arguments = ["Dock"]   // the Dock restarts at once with the changed list
+        k.arguments = ["Dock"]
         try? k.run(); k.waitUntilExit()
+        return true
+    }
+
+    static func apps(_ dock: [String: Any]) -> [[String: Any]] { dock["persistent-apps"] as? [[String: Any]] ?? [] }
+    static func index(in apps: [[String: Any]]) -> Int? {
+        apps.firstIndex { (($0["tile-data"] as? [String: Any])?["bundle-identifier"] as? String) == id }
+    }
+
+    /// A kept-app tile for this copy of the app.
+    static func tile() -> [String: Any] {
+        ["tile-type": "file-tile",
+         "tile-data": ["bundle-identifier": id, "file-label": "PII Masker",
+                       "file-data": ["_CFURLString": Bundle.main.bundleURL.absoluteString, "_CFURLStringType": 15]]]
+    }
+
+    /// Notes whether PII Masker is kept in the Dock, and where, so an updated copy can put it back the same way.
+    static func remember() {
+        guard !skipRemember, let dock = read() else { return }
+        let i = index(in: apps(dock))
+        UserDefaults.standard.set(i != nil, forKey: pinnedKey)
+        UserDefaults.standard.set(i ?? -1, forKey: indexKey)
+    }
+
+    /// After an update (a new copy of the app opens for the first time): the Dock as the previous copy had it.
+    /// Kept before: kept again, at the same place, pointing at this copy. Not kept before: left alone.
+    static func restoreAfterUpdate() {
+        let d = UserDefaults.standard
+        let build = Install.buildID(Install.bundledSource) ?? Bundle.main.bundlePath
+        defer { d.set(build, forKey: buildKey); remember() }
+        guard let last = d.string(forKey: buildKey), last != build,          // same copy as last time: nothing to do
+              d.object(forKey: pinnedKey) != nil, d.bool(forKey: pinnedKey),  // the previous copy was kept in the Dock
+              var dock = read() else { return }
+        var list = apps(dock)
+        let here = Bundle.main.bundleURL.absoluteString
+        if let i = index(in: list) {
+            let td = list[i]["tile-data"] as? [String: Any]
+            if ((td?["file-data"] as? [String: Any])?["_CFURLString"] as? String) == here { return }  // already right
+            list[i] = tile()                       // kept, but pointing at the old copy: point it here
+        } else {
+            let at = d.integer(forKey: indexKey)
+            list.insert(tile(), at: max(0, min(at < 0 ? list.count : at, list.count)))
+        }
+        dock["persistent-apps"] = list
+        write(dock)
+    }
+
+    /// Uninstall: out of the kept apps (only if it is there).
+    static func remove() {
+        guard var dock = read() else { return }
+        let list = apps(dock)
+        let kept = list.filter { (($0["tile-data"] as? [String: Any])?["bundle-identifier"] as? String) != id }
+        guard kept.count != list.count else { return }
+        dock["persistent-apps"] = kept
+        write(dock)
     }
 }
 
