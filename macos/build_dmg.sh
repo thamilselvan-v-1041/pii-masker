@@ -43,6 +43,8 @@ git ls-files --cached --others --exclude-standard \
   | grep -vxE '(requirements-dev\.txt|pytest\.ini|install\.ps1|start\.bat|\.gitignore)' \
   | while IFS= read -r f; do [ -f "$f" ] && echo "$f"; done \
   | rsync -a --files-from=- "$ROOT/" "$APP/Contents/Resources/app/"
+# Build stamp: when the app is replaced with this one, it sees the install folder has an older stamp and updates it.
+echo "$(git rev-parse --short HEAD)-$(date +%Y%m%d%H%M%S)" > "$APP/Contents/Resources/app/.build-id"
 cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -73,8 +75,13 @@ cat > "$STAGE/How to install.txt" <<'EOF'
 2. Open PII Masker from Applications. The first time, macOS may say it cannot check the app:
    right-click PII Masker, choose Open, then Open again.
 3. The installer sets everything up on this Mac. Then use the mask icon in the menu bar
-   to start the server. If the menu bar is full (Macs with a notch), open PII Masker again
-   from Applications and its menu appears where your pointer is.
+   to start the server. If the menu bar is full (Macs with a notch), PII Masker shows itself
+   in the Dock instead: click it there for the same menu.
+4. To update, drag the new PII Masker onto Applications (Replace) and open it. It updates
+   your install folder and restarts the server by itself.
+5. The server runs only while you are signed in: it stops when the Mac sleeps, locks, logs out
+   or shuts down, and starts again when you sign in. Turn this off in the menu:
+   "Run server only while signed in".
 EOF
 rm -f "$DMG"
 hdiutil create -quiet -volname "PII Masker" -srcfolder "$STAGE" -ov -format UDZO "$DMG"

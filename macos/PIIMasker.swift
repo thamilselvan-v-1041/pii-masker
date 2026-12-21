@@ -4,6 +4,7 @@
 // Build: macos/build_dmg.sh
 
 import AppKit
+import ServiceManagement
 
 let showMenuNote = Notification.Name("io.github.thamilselvan-v-1041.pii-masker.show-menu")
 
@@ -76,6 +77,23 @@ enum Install {
     }
     static var url: String { "http://127.0.0.1:\(port)/" }
     static var bundledSource: URL { Bundle.main.resourceURL!.appendingPathComponent("app") }
+    /// Build stamp (.build-id) the DMG writes into the bundled files; the installer copies it into the install folder.
+    static func buildID(_ dir: URL) -> String? {
+        (try? String(contentsOf: dir.appendingPathComponent(".build-id"), encoding: .utf8))?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    /// True when this app carries newer PII Masker files than the install folder (the app was replaced, Update not run yet).
+    static var needsUpdate: Bool {
+        guard isInstalled, let d = dir, let bundled = buildID(bundledSource) else { return false }
+        return buildID(d) != bundled
+    }
+    /// Claude masking switch (~/.pii-masker/plugin.json), so an update's restart can put it back as it was.
+    static var maskingOn: Bool {
+        let f = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".pii-masker/plugin.json")
+        guard let data = try? Data(contentsOf: f),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return obj["enabled"] as? Bool ?? false
+    }
     /// A git working copy (a developer's clone) is never used as the install folder: uninstall would delete it.
     static func isGitCheckout(_ u: URL) -> Bool {
         FileManager.default.fileExists(atPath: u.appendingPathComponent(".git").path)
@@ -432,7 +450,139 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.reopen()
         }
         // Installed: menu bar icon only (start the server from its menu). Not installed: the installer, which starts the server once when done.
-        if Install.isInstalled { refreshPlugin(); warnIfIconHidden() } else { showInstaller() }
+        // Replaced with a newer app: update the install folder straight away, so the new code is what runs.
+        if Install.needsUpdate { autoUpdate() }
+        else if Install.isInstalled { refreshPlugin(); if autoServer { resumeServer(force: true) } } else { showInstaller() }
+        if autoServer { setLoginItem(true) }
+        watchSession()
+        applyDockSetting()
+        // macOS hides menu bar icons that do not fit (Macs with a notch, full menu bar). Then show PII Masker in the Dock.
+        Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.checkIconHidden() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.checkIconHidden() }
+    }
+
+    /// Runs Update without asking, then restarts a running server on the new code and puts the masking switch back.
+    func autoUpdate() {
+        showInstaller()
+        let wasRunning = isRunning(), wasOn = Install.maskingOn
+        installer?.onDone = { [weak self] ok in
+            self?.refreshPlugin()
+            guard ok, let d = Install.dir else { return }
+            DispatchQueue.global().async {
+                if wasRunning { run("./stop.sh", in: d) }
+                if wasRunning || !isRunning() {
+                    DispatchQueue.main.sync { startApp(openBrowser: !wasRunning) }
+                    for _ in 0..<60 where !isRunning() { Thread.sleep(forTimeInterval: 0.5) }
+                }
+                if wasOn { run(".venv/bin/python", ["-m", "pii_masker", "plugin", "on"], in: d) }
+                self?.refreshIcon()
+                DispatchQueue.main.async { self?.notify("PII Masker updated", "The new version is running.") }
+            }
+        }
+        installer?.install()
+    }
+
+    // MARK: Server follows the session (sign in, sleep, lock, shut down)
+
+    static let autoKey = "autoServer", resumeMaskingKey = "resumeMasking"
+    var autoServer: Bool { UserDefaults.standard.object(forKey: AppDelegate.autoKey) as? Bool ?? true }
+    var pausedByApp = false, screenLocked = false
+
+    /// Opens at sign-in (Login Items) so the server can start then. Needs macOS 13; on 12 add it in System Settings yourself.
+    func setLoginItem(_ on: Bool) {
+        guard #available(macOS 13.0, *) else { return }
+        let svc = SMAppService.mainApp
+        if on, svc.status != .enabled { try? svc.register() }
+        if !on, svc.status == .enabled { try? svc.unregister() }
+    }
+
+    func watchSession() {
+        let ws = NSWorkspace.shared.notificationCenter, dn = DistributedNotificationCenter.default()
+        // Going away: sleep, screen lock, another user switched in, log out / restart / shut down.
+        for n in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.willPowerOffNotification] {
+            ws.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in self?.pauseServer() }
+        }
+        dn.addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in
+            self?.screenLocked = true; self?.pauseServer()
+        }
+        // Back: signed in again (unlock or switched back), or woke without a lock screen.
+        dn.addObserver(forName: .init("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in
+            self?.screenLocked = false; self?.resumeServer()
+        }
+        ws.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.resumeServer() }
+        ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self = self else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { if !self.screenLocked { self.resumeServer() } }
+        }
+    }
+
+    /// Stops the server while nobody is signed in, remembering whether Claude masking was on (stopping turns it off).
+    func pauseServer() {
+        guard autoServer, !pausedByApp, Install.isInstalled, let d = Install.dir else { return }
+        pausedByApp = true   // set now, so a second "going away" event does not stop twice
+        let maskingOn = Install.maskingOn
+        DispatchQueue.global().async {
+            // Only a server that is running is stopped and later started again; one you stopped stays stopped.
+            guard isRunning() else { DispatchQueue.main.async { self.pausedByApp = false }; return }
+            UserDefaults.standard.set(maskingOn, forKey: AppDelegate.resumeMaskingKey)
+            run("./stop.sh", in: d)
+            self.refreshIcon()
+        }
+    }
+
+    /// Starts the server again and puts the masking switch back as it was. force: at sign-in (app launch).
+    func resumeServer(force: Bool = false) {
+        guard autoServer, pausedByApp || force, Install.isInstalled, let d = Install.dir else { return }
+        pausedByApp = false
+        let maskingWasOn = UserDefaults.standard.bool(forKey: AppDelegate.resumeMaskingKey)
+        DispatchQueue.global().async {
+            if !isRunning() {
+                DispatchQueue.main.sync { startApp(openBrowser: false) }
+                for _ in 0..<60 where !isRunning() { Thread.sleep(forTimeInterval: 0.5) }
+            }
+            if maskingWasOn, isRunning() { run(".venv/bin/python", ["-m", "pii_masker", "plugin", "on"], in: d) }
+            self.refreshIcon()
+        }
+    }
+
+    @objc func toggleAutoServer() {
+        let on = !autoServer
+        UserDefaults.standard.set(on, forKey: AppDelegate.autoKey)
+        setLoginItem(on)
+    }
+
+    // MARK: Dock icon (when the menu bar icon is hidden)
+
+    static let dockKey = "showInDock"
+    var showInDock: Bool { UserDefaults.standard.bool(forKey: AppDelegate.dockKey) }
+
+    func applyDockSetting() {
+        let want: NSApplication.ActivationPolicy = showInDock ? .regular : .accessory
+        if NSApp.activationPolicy() != want { NSApp.setActivationPolicy(want) }
+    }
+
+    /// The icon is hidden when its window is off screen or covered (no room in the menu bar). The first time,
+    /// turn the Dock icon on and keep it: the Dock icon's menu is the same menu. "Show in Dock" in the menu turns it off.
+    func checkIconHidden() {
+        guard !showInDock, let w = item.button?.window else { return }
+        let onScreen = NSScreen.screens.contains { $0.frame.intersects(w.frame) }
+        guard !onScreen || !w.occlusionState.contains(.visible) else { return }
+        UserDefaults.standard.set(true, forKey: AppDelegate.dockKey)
+        applyDockSetting()
+        notify("PII Masker is in the Dock", "The menu bar is full, so macOS hid the mask icon. Click PII Masker in the Dock for its menu.")
+    }
+
+    @objc func toggleDock() {
+        UserDefaults.standard.set(!showInDock, forKey: AppDelegate.dockKey)
+        applyDockSetting()
+    }
+
+    /// Right-click (or hold) on the Dock icon: the same menu as the menu bar icon.
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let m = NSMenu(); m.autoenablesItems = false
+        menuNeedsUpdate(menu)
+        for i in menu.items { m.addItem(i.copy() as! NSMenuItem) }
+        return m
     }
 
     /// Opening the app again (Finder, Spotlight, Launchpad): installer if not installed, else the menu at the pointer.
@@ -450,20 +600,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.activate(ignoringOtherApps: true)
         menuNeedsUpdate(menu)
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-    }
-
-    /// On Macs with a notch, icons that do not fit in the menu bar are hidden. Say so once, and how to reach the menu.
-    func warnIfIconHidden() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-            guard let w = self.item.button?.window, !w.occlusionState.contains(.visible) else { return }
-            guard !UserDefaults.standard.bool(forKey: "hiddenIconWarned") else { return }
-            UserDefaults.standard.set(true, forKey: "hiddenIconWarned")
-            let a = NSAlert()
-            a.messageText = "PII Masker is running, but its menu bar icon is hidden"
-            a.informativeText = "The menu bar is full, so macOS hid the mask icon (this happens on Macs with a notch). Open PII Masker again from Applications or Spotlight to show its menu where your pointer is, or free up space in the menu bar."
-            NSApp.activate(ignoringOtherApps: true)
-            a.runModal()
-        }
     }
 
     func setIcon(running: Bool) {
@@ -537,6 +673,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         logs.submenu = sub
         menu.addItem(logs)
         add("Update…", #selector(showInstaller))
+        let auto = NSMenuItem(title: "Run server only while signed in", action: #selector(toggleAutoServer), keyEquivalent: "")
+        auto.target = self; auto.state = autoServer ? .on : .off
+        menu.addItem(auto)
+        let dock = NSMenuItem(title: "Show in Dock", action: #selector(toggleDock), keyEquivalent: "")
+        dock.target = self; dock.state = showInDock ? .on : .off
+        menu.addItem(dock)
         add("Show install folder", #selector(showFolder))
         add("Uninstall…", #selector(uninstall))
         menu.addItem(.separator())
