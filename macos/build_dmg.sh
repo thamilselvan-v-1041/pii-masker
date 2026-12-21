@@ -84,7 +84,12 @@ cat > "$STAGE/How to install.txt" <<'EOF'
    "Run server only while signed in".
 EOF
 rm -f "$DMG"
-hdiutil create -quiet -volname "PII Masker" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
+# hdiutil sometimes fails with "Resource busy" just after a disk image was ejected: try a few times.
+for try in 1 2 3 4; do
+  if err="$(hdiutil create -quiet -volname "PII Masker" -srcfolder "$STAGE" -ov -format UDZO "$DMG" 2>&1)"; then break; fi
+  [ "$try" = 4 ] && { echo "hdiutil failed: $err" >&2; exit 1; }
+  echo "  hdiutil: ${err:-failed}; trying again"; sleep 3
+done
 rm -rf "$STAGE"
 echo "Built $DMG ($(du -h "$DMG" | cut -f1 | tr -d ' '))"
 # Released time in README.md's Downloads table
