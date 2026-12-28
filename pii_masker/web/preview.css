@@ -180,3 +180,21 @@ mark.pii.picked { outline: 2px dashed #3a63d8; outline-offset: 1px; }
 .pv-pop-acts { display: flex; gap: 6px; flex-wrap: wrap; }
 .pv-pop-tip { color: var(--muted); font-size: 11.5px; margin-top: 8px; }
 [data-k] { cursor: pointer; }
+
+/* mask text the detector missed: drag over text, or draw a box on a PDF page */
+.page { cursor: crosshair; user-select: none; -webkit-user-select: none; }
+.page .box { cursor: pointer; }
+.pv-draw { position: absolute; border: 2px dashed #d23c3c; background: rgba(210, 60, 60, .12); border-radius: 2px; pointer-events: none; z-index: 4; }
+.pv-draw.pending { border-style: solid; background: rgba(210, 60, 60, .22); }
+.pv-mask-terms { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow: auto; margin-bottom: 8px; }
+.pv-mask-terms label { display: flex; gap: 6px; align-items: flex-start; font-size: 13px; }
+.pv-mask-terms .val { font-weight: 600; overflow-wrap: anywhere; }
+.pv-mask-type { font-size: 12.5px; margin-bottom: 9px; display: flex; align-items: center; gap: 6px; }
+.pv-mask-type select { font: inherit; padding: 2px 4px; }
+.pv-add { margin-top: 8px; padding: 9px 10px; border: 1px solid #e7b9b9; border-radius: 8px; background: #fdf5f5; font-size: 13px; }
+.pv-add-head { display: flex; align-items: center; gap: 8px; }
+.pv-add-head span { margin-right: auto; }
+.pv-add ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; max-height: 160px; overflow: auto; }
+.pv-add li { display: flex; gap: 6px; align-items: center; border-left: 4px solid var(--c, var(--line)); padding: 2px 6px; background: #fff; }
+.pv-add li .val { font-weight: 600; margin-right: auto; overflow-wrap: anywhere; }
+.pv-add li button { border: 0; background: none; cursor: pointer; color: var(--muted); }

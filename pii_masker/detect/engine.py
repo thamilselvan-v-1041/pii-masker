@@ -370,9 +370,10 @@ class Detector:
         self.deny = [(t.strip(), (ty or "CUS").upper()) for t, ty in (deny or []) if t.strip()]
         self._deny_re = None
         if self.deny:
-            alts = sorted({re.escape(t) for t, _ in self.deny}, key=len, reverse=True)
+            # a term matches across any run of spaces or line breaks ("12 Lake View Road" over two lines)
+            alts = sorted({r"\s+".join(map(re.escape, t.split())) for t, _ in self.deny}, key=len, reverse=True)
             self._deny_re = re.compile(r"(?<![\w])(" + "|".join(alts) + r")(?![\w])", re.I)
-            self._deny_type = {t.casefold(): ty for t, ty in self.deny}
+            self._deny_type = {" ".join(t.split()).casefold(): ty for t, ty in self.deny}
 
     # ----- single-text detectors (no NER)
     def _rule_spans(self, text: str) -> list[Span]:
@@ -381,7 +382,7 @@ class Detector:
             out.append(Span(s, e, t, score, "pattern"))
         if self._deny_re:
             for m in self._deny_re.finditer(text):
-                out.append(Span(m.start(), m.end(), self._deny_type.get(m.group(1).casefold(), "CUS"), 1.0, "dictionary"))
+                out.append(Span(m.start(), m.end(), self._deny_type.get(" ".join(m.group(1).split()).casefold(), "CUS"), 1.0, "dictionary"))
         for m in _LABEL_RE.finditer(text):
             label = m.group(1).casefold()
             vs = m.end()

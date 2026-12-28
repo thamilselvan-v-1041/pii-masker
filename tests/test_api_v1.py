@@ -369,3 +369,50 @@ def test_keep_unmasked_leaves_chosen_values_as_text(env):
     assert b"Ravi Kumar Subramanian" in store.read_version(un["id"])[1]
     with pytest.raises(Exception):
         store.keep_unmasked(did, [old])  # already unmasked
+
+
+def test_always_mask_chosen_text_and_undo_never_mask(env):
+    c, app, tmp, inbox = env
+    from pii_masker.formats import handler_for
+
+    src = inbox / "visit.txt"
+    src.write_text("Visit notes\nPatient: Meena Iyer\nWard: Lotus Block\n12 Lake View\nRoad, Velachery\nResult: normal\n")
+    body = c.post("/api/v1/mask", json={"path": str(src), "project": "Always test"}).json()
+    pid = body["project"]["id"]
+    store = _store(app)
+    did = store.documents(pid)[0]["id"]
+    text = lambda vid: handler_for("x.txt").extract_text(store.read_version(vid)[1])  # noqa: E731
+    # chosen text (one spanning a line break) is masked as a new version
+    nv = store.always_mask(did, [{"term": "Lotus Block", "type": "ORG"}, {"term": "12 Lake View Road", "type": "ADR"}])
+    out = text(nv["id"])
+    assert "Lotus Block" not in out and "Lake View" not in out and "Result: normal" in out
+    assert nv["report"]["leak_check"]["passed"]
+    deny = {d["term"]: d["type"] for d in store.project(pid)["dictionary"]["deny"]}
+    assert deny == {"Lotus Block": "ORG", "12 Lake View Road": "ADR"}
+    # a value kept unmasked by mistake is masked again with its old placeholder
+    tok = next(e["token"] for e in store.entities(pid) if e["value"] == "Meena Iyer")
+    store.keep_unmasked(did, [tok])
+    nv = store.always_mask(did, [{"term": "Meena  Iyer", "type": "PER"}])
+    assert tok in text(nv["id"]) and "Meena" not in text(nv["id"])
+    assert "Meena Iyer" not in store.project(pid)["dictionary"]["allow"]
+    with pytest.raises(Exception):
+        store.always_mask(did, [{"term": " x "}])
+
+
+def test_text_in_box_reads_the_original_pdf(env):
+    import fitz
+
+    c, app, tmp, inbox = env
+    pdf = fitz.open()
+    pg = pdf.new_page(width=300, height=200)
+    pg.insert_text((20, 40), "Report for Lotus Clinic", fontsize=12)
+    pg.insert_text((20, 80), "Haemoglobin 13.5", fontsize=12)
+    (inbox / "r.pdf").write_bytes(pdf.tobytes())
+    body = c.post("/api/v1/mask", json={"path": str(inbox / "r.pdf"), "project": "Box test"}).json()
+    store = _store(app)
+    did = store.documents(body["project"]["id"])[0]["id"]
+    assert store.text_in_box(did, 1, (90, 25, 290, 45)) == {"lines": ["Lotus Clinic"]}
+    assert store.text_in_box(did, 1, (0, 0, 300, 200))["lines"] == ["Report for Lotus Clinic", "Haemoglobin 13.5"]
+    nv = store.always_mask(did, [{"term": "Lotus Clinic", "type": "ORG"}])
+    masked = fitz.open(stream=store.read_version(nv["id"])[1], filetype="pdf")[0].get_text()
+    assert "Lotus" not in masked and "Haemoglobin 13.5" in masked

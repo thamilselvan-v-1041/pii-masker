@@ -45,6 +45,18 @@ class KeepIn(BaseModel):
     tokens: list[str]
 
 
+class TermsIn(BaseModel):
+    terms: list[dict]
+
+
+class BoxIn(BaseModel):
+    page: int
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+
+
 class DictIn(BaseModel):
     deny: list[dict] = []
     allow: list[str] = []
@@ -278,6 +290,14 @@ def create_app(data_dir: str | Path, port: int = 8765) -> FastAPI:
     @app.post("/api/documents/{did}/keep-unmasked")
     async def keep_unmasked(did: str, body: KeepIn):
         return await _run(store.keep_unmasked, did, body.tokens)
+
+    @app.post("/api/documents/{did}/always-mask")
+    async def always_mask(did: str, body: TermsIn):
+        return await _run(store.always_mask, did, body.terms)
+
+    @app.post("/api/documents/{did}/text-in-box")
+    async def text_in_box(did: str, b: BoxIn):
+        return await _run(store.text_in_box, did, b.page, (b.x0, b.y0, b.x1, b.y1))
 
     @app.post("/api/projects/{pid}/refresh")
     async def refresh_project(pid: str):

@@ -110,6 +110,24 @@ class Vault:
                 self.index.pop(key)
             self.parts.discard(token)
 
+    def unretire(self, value: str, part: bool = False) -> str | None:
+        """Mask a value again with the placeholder it had before it was retired (AI results that contain it,
+        and those made later, unmask the same). The newest retired placeholder of the value wins."""
+        key = value_key(value)
+        with self._lock:
+            if key in self.index:
+                return self.index[key]
+            cands = [(e.get("c", 0), t) for t, e in self.tokens.items()
+                     if e.get("x") and not e.get("m") and value_key(e["v"]) == key]
+            if not cands:
+                return None
+            t = max(cands)[1]
+            self.tokens[t].pop("x", None)
+            self.index[key] = t
+            if part:
+                self.parts.add(t)
+            return t
+
     def active(self):
         """Entries that are still masked (not retired)."""
         return ((t, e) for t, e in self.tokens.items() if not e.get("x") and not e.get("m"))

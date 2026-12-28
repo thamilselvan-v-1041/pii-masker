@@ -17,7 +17,7 @@
   const colName = (i) => { let s = ""; i += 1; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
 
   const cache = {};
-  const state = { base: null, mode: "both", hiddenTypes: new Set(), cursor: {}, picked: new Set(), canKeep: false };
+  const state = { base: null, mode: "both", hiddenTypes: new Set(), cursor: {}, picked: new Set(), canKeep: false, canMask: false, toMask: [], dragJust: false };
 
   async function api(path, raw = false, body = undefined) {
     const res = await fetch(path, body === undefined ? { headers: { "X-PII-Token": TOKEN } }
@@ -100,7 +100,7 @@
           const tip = `<span class="tip"><span class="tip-type">${esc(TYPE_NAMES[t] || t)}</span>${esc(x.token)}</span>`;
           return `<div class="box chip t-${t}" data-k="${x.token.toUpperCase()}" data-t="${t}" style="${style}" aria-label="${esc(title)}">${lbl}${tip}</div>`;
         }).join("");
-        sections.push({ html: `<div class="page" data-w="${b.w}"><img src="${b.image}" alt="Page ${b.no}">${boxes}</div><div class="page-no">Page ${b.no}</div>` });
+        sections.push({ html: `<div class="page" data-w="${b.w}" data-h="${b.h}" data-no="${b.no}"><img src="${b.image}" alt="Page ${b.no}" draggable="false">${boxes}</div><div class="page-no">Page ${b.no}</div>` });
       } else if (b.type === "slide") {
         flushPaper();
         sections.push({ html: `<div class="paper"><div class="slide-no">Slide ${b.no}</div>${b.items.map((it) => it.type === "table" ? table(it.rows) : para(it)).join("")}</div>` });
@@ -128,6 +128,7 @@
     fitObserver.disconnect();
     $$(".page", body).forEach((pg) => fitObserver.observe(pg));
     fitLabels();
+    drawPending();
     if (state.sel) select(state.sel, false);
   }
 
@@ -259,7 +260,7 @@
       if (act === "pick") { state.picked.has(k) ? state.picked.delete(k) : state.picked.add(k); closePop(); side(); }
     };
   }
-  document.addEventListener("click", (ev) => { if (!ev.target.closest("#pvPop, [data-k]")) closePop(); });
+  document.addEventListener("click", (ev) => { if (!state.dragJust && !ev.target.closest("#pvPop, [data-k]")) closePop(); });
   document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closePop(); });
   $("#pvBody").addEventListener("scroll", closePop, true);
 
@@ -300,6 +301,7 @@
   const jump = (k) => select(k, true);
   // "Masked + real values": clicking a value in the file selects it, here and in the side list.
   $("#pvBody").addEventListener("click", (ev) => {
+    if (state.dragJust) return;  // the end of a drag over text or a box drawn on a page, not a click
     const el = ev.target.closest("[data-k]");
     if (!el) { closePop(); return; }
     const k = el.dataset.k;
@@ -348,6 +350,164 @@
   }
   $("#pvFull").onclick = () => setFull(!document.body.classList.contains("full"));
   document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && document.body.classList.contains("full")) setFull(false); });
+
+
+  // ------------------------------------------------------------------ mask text the detector missed
+  // Drag over text in the file, or draw a box on a PDF page, to mask what is there. The text goes on the
+  // project's always-mask list and the file is masked again; nothing changes until confirmed.
+  const MASK_TYPES = ["PER", "ORG", "ADR", "LOC", "IDN", "PHN", "EML", "DOB", "ACC", "CUS"];
+  const typeSelect = (sel = "CUS") => `<select class="pv-type">${MASK_TYPES.map((t) => `<option value="${t}" ${t === sel ? "selected" : ""}>${esc(TYPE_NAMES[t])}</option>`).join("")}</select>`;
+  const norm = (s) => String(s || "").split(/\s+/).filter(Boolean).join(" ");
+  const flagDrag = () => { state.dragJust = true; setTimeout(() => { state.dragJust = false; }, 60); };
+
+  // The chosen text in real values: placeholders in the selection count as the values they stand for.
+  function selectedText(range) {
+    const frag = range.cloneContents();
+    frag.querySelectorAll(".tip, .lbl, .tk").forEach((x) => x.parentNode.removeChild(x));
+    frag.querySelectorAll("mark[data-k]").forEach((m) => { const e = byToken[m.dataset.k]; if (e && !m.querySelector(".rv")) m.textContent = e.value; });
+    return norm(frag.textContent);
+  }
+
+  function maskPop(anchor, terms, box, draft) {
+    closePop();
+    const pop = document.createElement("div");
+    pop.id = "pvPop"; pop.className = "pv-pop pv-mask-pop";
+    const many = terms.length > 1;
+    pop.innerHTML = terms.length ? `<div class="pv-pop-meta">${box ? "Text in this box" : "Chosen text"}${many ? " · one value per line" : ""}</div>
+      <div class="pv-mask-terms">${terms.map((t, i) => `<label><input type="checkbox" data-i="${i}" checked ${many ? "" : "hidden"}><span class="val">${esc(t)}</span></label>`).join("")}</div>
+      <div class="pv-mask-type">Mask as ${typeSelect()}</div>
+      <div class="pv-pop-acts"><button class="btn small primary" data-act="now">Mask now…</button><button class="btn small" data-act="add">Add to list</button></div>
+      <div class="pv-pop-tip">Masked here and wherever it appears in this project's files.</div>`
+      : `<div class="pv-pop-val">No text found in this box</div><div class="pv-pop-meta">Draw the box over the words to mask. Scanned pages (pictures of text) can't be read here.</div>`;
+    document.body.appendChild(pop);
+    const r = anchor, w = pop.offsetWidth, h = pop.offsetHeight;
+    const left = Math.max(8, Math.min(r.left + window.scrollX, window.scrollX + document.documentElement.clientWidth - w - 8));
+    const below = r.bottom + h + 8 < window.innerHeight;
+    pop.style.left = `${left}px`;
+    pop.style.top = `${(below ? r.bottom + 6 : r.top - h - 6) + window.scrollY}px`;
+    const chosen = () => $$(".pv-mask-terms input", pop).filter((c) => c.checked).map((c) => ({ term: terms[+c.dataset.i], type: $(".pv-type", pop).value, box }));
+    pop.onclick = (ev) => {
+      const act = ev.target.dataset.act;
+      if (!act) return;
+      const list = chosen();
+      if (!list.length) { toast("Tick at least one line.", "bad"); return; }
+      closePop(); getSelection().removeAllRanges();
+      if (act === "now") confirmMask(list);
+      if (act === "add") addToMask(list);
+    };
+    // when the menu closes without a choice, the box being drawn goes too
+    const gone = new MutationObserver(() => {
+      if (document.body.contains(pop)) return;
+      gone.disconnect();
+      if (draft && draft.classList.contains("draft") && draft.parentNode) draft.parentNode.removeChild(draft);
+    });
+    gone.observe(document.body, { childList: true });
+  }
+
+  function addToMask(list) {
+    for (const t of list) if (!state.toMask.some((x) => x.term.toLowerCase() === t.term.toLowerCase())) state.toMask.push(t);
+    dropDraft(); drawPending(); maskBar();
+  }
+
+  function maskBar() {
+    const bar = $("#pvAdd"), n = state.toMask.length;
+    bar.hidden = !n;
+    if (!n) return;
+    bar.innerHTML = `<div class="pv-add-head"><span><b>${n}</b> to mask</span><button class="btn small ghost" data-act="clear">Clear</button>`
+      + `<button class="btn small primary" data-act="mask">Mask (${n})…</button></div>`
+      + `<ul>${state.toMask.map((t, i) => `<li class="t-${t.type}"><span class="val">${esc(t.term)}</span><span class="muted">${esc(TYPE_NAMES[t.type] || t.type)}</span><button data-rm="${i}" title="Remove" aria-label="Remove">✕</button></li>`).join("")}</ul>`;
+  }
+  $("#pvAdd").onclick = (ev) => {
+    const act = ev.target.dataset.act, rm = ev.target.dataset.rm;
+    if (rm !== undefined) { state.toMask.splice(+rm, 1); drawPending(); maskBar(); }
+    if (act === "clear") { state.toMask = []; drawPending(); maskBar(); }
+    if (act === "mask") confirmMask(state.toMask);
+  };
+
+  function confirmMask(list) {
+    const m = document.createElement("div"); m.className = "modal";
+    m.innerHTML = `<div class="modal-box pv-confirm"><div class="modal-head"><h2>Mask ${list.length} value${list.length > 1 ? "s" : ""}?</h2></div>
+      <div class="modal-body"><p class="callout">The AI will see a placeholder instead of ${list.length > 1 ? "these values" : "this value"}.</p>
+      <ul class="pv-keep-list">${list.map((t) => `<li class="t-${t.type}"><span class="val">${esc(t.term)}</span> <span class="muted">${esc(TYPE_NAMES[t.type] || t.type)}</span></li>`).join("")}</ul>
+      <p class="muted">They are added to this project's always-mask list (you can remove them there) and this file is masked again as a new version. Other files in the project change the next time they are masked.</p></div>
+      <div class="modal-foot"><button class="btn" data-act="no">Cancel</button><button class="btn primary" data-act="yes">Mask</button></div></div>`;
+    document.body.appendChild(m);
+    m.onclick = async (ev) => {
+      const act = ev.target.dataset.act;
+      if (ev.target === m || act === "no") { m.parentNode.removeChild(m); return; }
+      if (act !== "yes") return;
+      ev.target.disabled = true; ev.target.textContent = "Masking…";
+      try {
+        const v = state.base.version;
+        const nv = await api(`/api/documents/${v.document_id}/always-mask`, false, { terms: list.map(({ term, type }) => ({ term, type })) });
+        state.toMask = [];
+        if (v.kind === "masked") location.href = `/preview/${nv.id}`; else location.reload();
+      } catch (e) { m.parentNode.removeChild(m); toast(e.message, "bad"); }
+    };
+  }
+
+  // Dragging over text: when the mouse is let go, offer to mask what was chosen.
+  $("#pvBody").addEventListener("mouseup", (ev) => {
+    if (!state.canMask || ev.button !== 0 || state.drawing) return;
+    const sel = getSelection();
+    if (!sel.rangeCount || sel.isCollapsed) return;
+    const range = sel.getRangeAt(0);
+    if (!$("#pvBody").contains(range.commonAncestorContainer)) return;
+    const text = selectedText(range);
+    if (text.length < 2) return;
+    const inMark = range.commonAncestorContainer.parentElement?.closest("mark[data-k]");
+    if (inMark && byToken[inMark.dataset.k]?.value === text) return;  // already masked
+    flagDrag();
+    const rects = range.getClientRects(), r = rects[rects.length - 1] || range.getBoundingClientRect();
+    setTimeout(() => maskPop(r, [text.slice(0, 500)]), 0);
+  });
+
+  // Drawing a box on a PDF page: press on the page (not on a masked box) and drag.
+  const boxStyle = (pg, x0, y0, x1, y1) => `left:${(Math.min(x0, x1) / +pg.dataset.w) * 100}%;top:${(Math.min(y0, y1) / +pg.dataset.h) * 100}%;`
+    + `width:${(Math.abs(x1 - x0) / +pg.dataset.w) * 100}%;height:${(Math.abs(y1 - y0) / +pg.dataset.h) * 100}%`;
+  const pageBox = (pg, cls, x0, y0, x1, y1) => {
+    const d = document.createElement("div");
+    d.className = cls; d.style.cssText = boxStyle(pg, x0, y0, x1, y1);
+    pg.appendChild(d);
+    return d;
+  };
+  const toPdf = (pg, ev) => {
+    const r = pg.getBoundingClientRect();
+    return [Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * +pg.dataset.w, Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height)) * +pg.dataset.h];
+  };
+  function dropDraft() { $$(".pv-draw.draft").forEach((d) => d.parentNode.removeChild(d)); }
+  function drawPending() {
+    $$(".pv-draw.pending").forEach((d) => d.parentNode.removeChild(d));
+    for (const t of state.toMask) {
+      const pg = t.box && $(`.page[data-no="${t.box.page}"]`, $("#pvBody"));
+      if (pg) pageBox(pg, "pv-draw pending", t.box.x0, t.box.y0, t.box.x1, t.box.y1).title = `To mask: ${t.term}`;
+    }
+  }
+  $("#pvBody").addEventListener("mousedown", (ev) => {
+    const pg = ev.target.closest(".page");
+    if (!state.canMask || !pg || ev.button !== 0 || ev.target.closest(".box")) return;
+    ev.preventDefault();
+    closePop(); dropDraft();
+    const [sx, sy] = toPdf(pg, ev);
+    const d = pageBox(pg, "pv-draw draft", sx, sy, sx, sy);
+    state.drawing = true;
+    let end = [sx, sy];
+    const move = (e) => { end = toPdf(pg, e); d.style.cssText = boxStyle(pg, sx, sy, end[0], end[1]); };
+    const up = async () => {
+      document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up);
+      state.drawing = false; flagDrag();
+      const px = d.getBoundingClientRect();
+      if (px.width < 6 || px.height < 4) { dropDraft(); return; }
+      const box = { page: +pg.dataset.no, x0: Math.min(sx, end[0]), y0: Math.min(sy, end[1]), x1: Math.max(sx, end[0]), y1: Math.max(sy, end[1]) };
+      try {
+        const res = await api(`/api/documents/${state.base.version.document_id}/text-in-box`, false, box);
+        const lines = [...new Set(res.lines.map(norm).filter((l) => l.length >= 2))];
+        maskPop(d.getBoundingClientRect(), lines, box, d);
+        if (!lines.length) setTimeout(dropDraft, 1500);
+      } catch (e) { dropDraft(); toast(e.message, "bad"); }
+    };
+    document.addEventListener("mousemove", move); document.addEventListener("mouseup", up);
+  });
 
   // ------------------------------------------------------------------ modes
   function counterpart(base) {
@@ -426,6 +586,8 @@
     const other = counterpart(base);
     const masked = !base.real_values;
     state.canKeep = base.version.kind === "masked" || (base.version.kind === "original" && !!other);
+    state.canMask = base.version.kind === "masked" || base.version.kind === "original";
+    $("#pvMaskHint").hidden = !state.canMask;
     const modes = [
       { id: "tok", label: "Masked (what the AI sees)", ok: masked || !!other },
       { id: "both", label: "Masked + real values", ok: masked || !!other },

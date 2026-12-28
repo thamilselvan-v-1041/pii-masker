@@ -289,6 +289,57 @@ class Store:
         self._event(pid, "values.kept_unmasked", f"{doc['name']}: {len(values)} values left as real text by the user")
         return self.mask(did, why=f"{len(chosen)} value{'s' if len(chosen) != 1 else ''} kept unmasked by you")
 
+    def always_mask(self, did: str, terms: list[dict]) -> dict:
+        """The user chose text in the file (dragged over it, or drew a box on a PDF page) that must be masked.
+
+        Each term goes on the project's always-mask list (and off the never-mask list). A value masked before
+        gets its old placeholder back, so AI results made earlier still unmask. Then the document is masked
+        again; the new masked version is returned.
+        """
+        doc = self.document(did)
+        pid = doc["project_id"]
+        chosen: dict[str, dict] = {}
+        for t in terms:
+            term = " ".join(str(t.get("term", "")).split())
+            ty = re.sub(r"[^A-Z]", "", str(t.get("type") or "CUS").upper())[:5] or "CUS"
+            if len(term) >= 2 and len(term) <= 500:
+                chosen.setdefault(value_key(term), {"term": term, "type": ty})
+        if not chosen:
+            raise StoreError("Choose some text to mask (at least 2 characters).")
+        d = self.project(pid)["dictionary"]
+        deny = [x for x in d.get("deny", []) if value_key(x["term"]) not in chosen] + list(chosen.values())
+        allow = sorted(a for a in d.get("allow", []) if value_key(a) not in chosen)
+        v = self.vault(pid)
+        for x in chosen.values():
+            v.unretire(x["term"])
+        v.save()
+        self._x("UPDATE projects SET dictionary=?, updated=? WHERE id=?", (json.dumps({"deny": deny, "allow": allow}), time.time(), pid))
+        n = len(chosen)
+        self._event(pid, "values.always_masked", f"{doc['name']}: {n} value{'s' if n != 1 else ''} chosen to mask by you")
+        return self.mask(did, why=f"{n} value{'s' if n != 1 else ''} masked by you")
+
+    def text_in_box(self, did: str, page: int, box: tuple[float, float, float, float]) -> dict:
+        """The lines of the original PDF's text inside a box drawn on page `page` (1-based, PDF points).
+        A word counts when its middle is inside the box. Shown only in the local preview."""
+        import fitz
+
+        doc = self.document(did)
+        originals = [v for v in doc["versions"] if v["kind"] == "original"]
+        if not originals:
+            raise StoreError("This document has no original.")
+        src, data = self.read_version(originals[-1]["id"])
+        if not src["filename"].lower().endswith(".pdf"):
+            raise StoreError("Boxes can be drawn on PDF pages only.")
+        pdf = fitz.open(stream=data, filetype="pdf")
+        if not 1 <= page <= len(pdf):
+            raise StoreError("No such page.")
+        r = fitz.Rect(*box)
+        lines: dict[tuple, list] = {}
+        for x0, y0, x1, y1, w, b, ln, _ in pdf[page - 1].get_text("words", sort=True):
+            if r.contains(fitz.Point((x0 + x1) / 2, (y0 + y1) / 2)):
+                lines.setdefault((b, ln), []).append(w)
+        return {"lines": [" ".join(ws) for ws in lines.values()]}
+
     # ------------------------------------------------------------------ documents & versions
     def documents(self, pid: str, deleted: bool = False) -> list[dict]:
         docs = self._q(f"SELECT * FROM documents WHERE project_id=? AND deleted_at IS {'NOT' if deleted else ''} NULL "
