@@ -63,8 +63,20 @@
     return h.replace(valueRe, (m) => {
       const e = byValue[m.toLowerCase()];
       if (!e) return m;
-      return `<mark class="pii" data-k="${e.token}" data-t="${e.type}">${m}</mark>`;
+      return `<mark class="pii" data-k="${e.token.toUpperCase()}" data-t="${e.type}">${m}</mark>`;
     });
+  }
+
+  // One element per line of a text file. A value that runs over two lines (an address) stays in one mark.
+  function lines(html) {
+    const out = [];
+    let depth = 0, from = 0;
+    for (const m of html.matchAll(/<mark\b|<\/mark>|\n/g)) {
+      if (m[0] === "\n") { if (!depth) { out.push(html.slice(from, m.index)); from = m.index + 1; } }
+      else depth += m[0] === "</mark>" ? -1 : 1;
+    }
+    out.push(html.slice(from));
+    return out.map((l) => `<div class="ln">${l || "​"}</div>`).join("");
   }
 
   // ------------------------------------------------------------------ drawing
@@ -100,13 +112,13 @@
           const tip = `<span class="tip"><span class="tip-type">${esc(TYPE_NAMES[t] || t)}</span>${esc(x.token)}</span>`;
           return `<div class="box chip t-${t}" data-k="${x.token.toUpperCase()}" data-t="${t}" style="${style}" aria-label="${esc(title)}">${lbl}${tip}</div>`;
         }).join("");
-        sections.push({ html: `<div class="page" data-w="${b.w}" data-h="${b.h}" data-no="${b.no}"><img src="${b.image}" alt="Page ${b.no}" draggable="false">${boxes}</div><div class="page-no">Page ${b.no}</div>` });
+        sections.push({ html: `<div class="page" data-w="${b.w}" data-h="${b.h}" data-no="${b.no}"><img src="${b.image}" alt="Page ${b.no}" draggable="false" style="aspect-ratio:${b.w} / ${b.h}">${boxes}</div><div class="page-no">Page ${b.no}</div>` });
       } else if (b.type === "slide") {
         flushPaper();
         sections.push({ html: `<div class="paper"><div class="slide-no">Slide ${b.no}</div>${b.items.map((it) => it.type === "table" ? table(it.rows) : para(it)).join("")}</div>` });
       } else if (b.type === "table") paper.push(table(b.rows));
       else if (b.type === "p") paper.push(para(b));
-      else if (b.type === "text") paper.push(`<div class="textdoc">${hl(b.text)}</div>`);
+      else if (b.type === "text") paper.push(`<div class="textdoc">${lines(hl(b.text))}</div>`);
     }
     flushPaper();
     if (r.truncated) sections.push({ html: `<p class="muted" style="text-align:center">Preview shows the first part of a very large file.</p>` });
@@ -121,8 +133,13 @@
       $$("section[data-tab]", body).forEach((s, j) => { s.hidden = j !== i; });
       $$("button", tabEl).forEach((b, j) => b.classList.toggle("on", j === i));
     };
-    $$("button", tabEl).forEach((b) => { b.onclick = () => showTab(+b.dataset.tab); });
-    if (tabEl.innerHTML) showTab(0);
+    $$("button", tabEl).forEach((b) => { b.onclick = () => {
+      const body = $("#pvBody"), to = +b.dataset.tab;
+      (state.tabScroll ||= {})[state.tab || 0] = body.scrollTop;
+      showTab(to);
+      body.scrollTop = state.tabScroll[to] || 0;
+    }; });
+    if (tabEl.innerHTML) showTab(state.tab && state.tab < tabs.length ? state.tab : 0);
     state.showTab = showTab;
     applyHidden();
     side();
@@ -365,6 +382,7 @@
   function selectedText(range) {
     const frag = range.cloneContents();
     frag.querySelectorAll(".tip, .lbl, .tk").forEach((x) => x.parentNode.removeChild(x));
+    frag.querySelectorAll(".ln").forEach((l) => l.append("\n"));
     frag.querySelectorAll("mark[data-k]").forEach((m) => { const e = byToken[m.dataset.k]; if (e && !m.querySelector(".rv")) m.textContent = e.value; });
     return norm(frag.textContent);
   }
@@ -551,8 +569,36 @@
     let r = base, display;
     if (mode === "real") { if (!realBase) r = await load(other.id); display = "real"; }
     else { if (realBase) r = await load(other.id); display = mode; }
+    const here = viewAnchor();  // the place being read, kept in the next view
     prepare([...base.entities, ...(r.entities || [])]);
     draw(r, display);
+    toAnchor(here);
+  }
+
+  // The three views show the same file, but a placeholder and its real value differ in length, so a pixel
+  // position would drift. The place is kept as "this paragraph / row / page, this far down it".
+  const ANCHORS = ".page, p, h1, h2, tr, .slide-no, .textdoc .ln";
+  const anchors = () => $$(ANCHORS, $("#pvBody")).filter((e) => e.offsetParent !== null);
+  function viewAnchor() {
+    const b = $("#pvBody");
+    if (!b.querySelector("section")) return null;  // first drawing
+    if (b.scrollTop < 2) return { i: -1, left: b.scrollLeft };
+    const top = b.getBoundingClientRect().top, els = anchors();
+    for (let i = 0; i < els.length; i++) {
+      const r = els[i].getBoundingClientRect();
+      if (r.bottom > top + 1) return { i, f: r.height ? Math.max(0, (top - r.top) / r.height) : 0, left: b.scrollLeft };
+    }
+    return { i: els.length - 1, f: 1, left: b.scrollLeft };
+  }
+  function toAnchor(a) {
+    if (!a) return;
+    const b = $("#pvBody");
+    b.scrollLeft = a.left;
+    if (a.i < 0) { b.scrollTop = 0; return; }
+    const els = anchors(), el = els[Math.min(a.i, els.length - 1)];
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    b.scrollTop += r.top - b.getBoundingClientRect().top + a.f * r.height;
   }
 
   // ------------------------------------------------------------------ versions of this file
