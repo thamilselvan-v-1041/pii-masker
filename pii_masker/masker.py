@@ -81,6 +81,12 @@ def _is_digit_value(value: str) -> bool:
     return len(digits) >= 6 and len(digits) >= 0.7 * len(core) and not re.search(r"[A-Za-z]", value)
 
 
+def _not_personal(v: str) -> bool:
+    from .detect.engine import standalone_label
+    from .detect.medical import is_lab_term
+    return is_lab_term(v) or bool(standalone_label(v))
+
+
 class KnownMatcher:
     """Finds every known vault value in a text (the 'known values sweep').
 
@@ -97,6 +103,8 @@ class KnownMatcher:
             v = e["v"].strip()
             if len(v) < 3:
                 continue
+            if _not_personal(v):
+                continue  # an older mistake in the vault (a lab test, a label): never matched again
             if token in vault.parts:
                 self._parts[v] = token
                 self._parts[v.upper()] = token

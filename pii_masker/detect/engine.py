@@ -126,6 +126,14 @@ def _address_next_line(text: str, s: int, e: int) -> tuple[int, int]:
     return s, e
 
 
+# A line with a street word that ends, on that line or the next, with a PIN code ("12 LAKE VIEW ROAD, VELACHERY,
+# CONTACT ... -" then "600042"). Address labels are not always next to it when PDF columns are read out of order.
+_STREET_PIN_RE = re.compile(
+    r"(?im)^[ \t]*((?=[^\n:]*(?<![A-Za-z])(?:road|rd|street|st|salai|nagar|colony|layout|avenue|lane|marg|main road|cross|"
+    r"sector|block|apartments?|apts|towers?|residency|enclave|extension|puram|pettai|palayam|halli|gardens?|vihar|"
+    r"village|taluk|post|highway|bypass)\.?(?![A-Za-z]))[^\n:]{3,120}?(?:[-,\s]|\n[ \t]*)[1-9][0-9]{2}\s?[0-9]{3})[ \t.]*$")
+
+
 _LABEL_ALONE_RE = re.compile(rf"(?i)\s*({_LABEL_WORDS})\s*[:=]?\s*")
 
 
@@ -226,7 +234,7 @@ def _clean_entity(text: str, s: int, e: int) -> tuple[int, int] | None:
         e = nl
     frag = text[s:e]
     # strip possessive and surrounding punctuation
-    while frag and frag[-1] in " .,;:)]}\"'":
+    while frag and frag[-1] in " .,;:)]}\"'([{-–":
         frag, e = frag[:-1], e - 1
     if frag.endswith("'s") or frag.endswith("’s"):
         frag, e = frag[:-2], e - 2
@@ -382,6 +390,8 @@ class Detector:
             etype = _LABEL_TYPES.get(label) or classify_header(label) or ("PER" if label in ("to", "from", "attn", "attention", "signed by", "prepared by", "signature", "contact") else None)
             if not etype or etype in ("EML", "PHN", "UPI", "URL", "CRD"):
                 continue  # those have precise patterns
+            if re.match(r"[^\n]*\n?[ \t]*[:=]", text[vs:ve + 40]) and re.match(r"[ \t]*\n?[ \t]*[:=]", text[ve:ve + 40]):
+                continue  # the "value" is the next label ("Address :" then "Referred By :"): columns read out of order
             if etype in ("PER", "ORG"):
                 # a name is the run of capitalised words after the label ("Owner: Mr. Ravi Kumar handles ..." -> "Ravi Kumar")
                 nm = _NAME_RUN.match(text, vs, ve)
@@ -410,6 +420,8 @@ class Detector:
             cl = _clean_entity(text, *m.span(1))
             if cl:
                 out.append(Span(cl[0], cl[1], "PER", 0.7, "rule"))
+        for m in _STREET_PIN_RE.finditer(text):
+            out.append(Span(m.start(1), m.end(1), "ADR", 0.8, "rule"))
         for m in _ADDR_RE.finditer(text):
             out.append(Span(m.start(1), m.end(1), "ADR", 0.8, "rule"))
         if INDIC_RE.search(text):
