@@ -471,7 +471,8 @@ class Detector:
                 sp.text = t[sp.start: sp.end]
                 if sp.text.casefold().strip() in self.allow:
                     continue
-                if sp.source in ("ner", "cue", "rule") and sp.etype in ("ORG", "PER", "LOC", "ADR") and is_lab_term(sp.text):
+                if sp.source in ("ner", "cue", "rule", "label") and sp.etype in ("ORG", "PER", "LOC", "ADR") and \
+                        is_lab_term(sp.text):
                     continue  # lab report words: "HDL CHOLESTEROL - DIRECT", "Serum Creatinine", "Sample Collected"
                 if sp.source in ("ner", "cue") and sp.etype in ("ORG", "PER", "LOC") and is_role_or_skill(sp.text):
                     continue  # job titles, degrees, skills: "Senior Financial Analyst", "BBA", "SQL"

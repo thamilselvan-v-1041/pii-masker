@@ -23,6 +23,35 @@ analyzer calculated derived direct indirect inhibition selective homogeneous kin
 jaffe ifcc nabl cap labcode specimen serum plasma edta citrate fluoride whole blood sct srt rrt
 pathology haematology hematology biochemistry microbiology serology immunology histopathology cytology pathologist
 mg/dl g/dl ng/ml pg/ml miu/ml uiu/ml iu/l u/l iu/ml mmol/l µmol/l umol/l meq/l fl pg % ratio cells/cumm /cumm x10³ 10³ 10^3
+saturation binding capacity unsaturated transferrin mentzer apolipoprotein apo-a1 apo-b apoa1 apob a1 homa homa-ir
+ir homeostatic insulin resistance thalassemia thalassaemia anemia anaemia deficiency nucleated nrbc ig immature granulocyte
+granulocytes p-lcr plcr lcr pdw mpv pct plateletcrit hematology glycated glycosylated abg eag average
+estimated eaG mean corp microcytic macrocytic normocytic hypochromic normochromic polycythemia leucocytosis leukocytosis leukopenia leucopenia
+thrombocytopenia thrombocytosis eosinophilia neutropenia neutrophilia lymphocytosis lymphopenia monocytosis basophilia hypothyroidism hyperthyroidism euthyroid hyperchloremia hypochloremia
+hyponatremia hypernatremia hypokalemia hyperkalemia hypocalcemia hypercalcemia hyperuricemia hyperbilirubinemia dyslipidemia hypercholesterolemia hypertriglyceridemia prediabetes prediabetic diabetes
+diabetic nephropathy hepatic renal kidney liver cardiac lipid thyroid pancreatic pancreas electrolyte vitamins vitamin
+hormone hormones toxic fully automated analyser analyzer hydrodynamic focusing fluorescence cumulative pulse height detection
+sls sls-hemoglobin homogenous homogeneous enzymatic colorimetric kinetic peroxidase uricase diazonium salt bromocresol bcg bcp
+biuret arsenazo ferrozine immunoturbidimetry immunoturbidimetric turbidimetric chemiluminescence electrochemiluminescence chemiluminescent h.p.l.c c.l.i.a e.c.l.i.a i.s.e ise
+cmia ecl elfa icp-ms icp ms lc-ms/ms lc-ms spectrometry chromatography immunoassay competitive sandwich nephelometric
+glucose oxidase god-pod pod gpo hexokinase urease glutamate dehydrogenase gldh jaffe's modified ifcc dcbs
+nitroprusside dipstick reflectance sysmex beckman roche abbott siemens cobas architect assay kit reagent calibrator
+calibration validation validated precision accuracy sensitivity specificity b/c bun/creatinine bun/sr.creatinine sr sr. s. ur
+creat alb glob a/g agr ggt ggtp sgot/sgpt ast/alt tri triiodothyronine thyroxine thyrotropin tsh3
+usTSH t-uptake tbg anti-tg tpo lp-pla2 lp(a) lipoprotein(a) hs-crp hscrp homocysteine apo b/a1 cardio
+markers marker risk haemoglobin hemoglobin hb% hb erythrocytes rbcs wbcs platelets crit count differential
+absolute dl ul µl ml l fl pg mg ng iu µiu µg mcg
+mmol µmol meq g/l mg/l µg/dl mcg/dl µiu/ml miu/l nmol/l pmol/l ng/dl pg/dl x10^3/µl
+x10^6/µl x10³/µl x10⁶/µl 10^3/µl 10^6/µl lakhs/cumm mill/cumm million/cumm /hpf
+alkp alp bilt bild bili bilid bil prot tprot segb sglb alb a/gr agr chol hcho
+hdl ldl trig tc/h tri/h ldl/ hd/ld nhdl ldlc vldl scre screa b/cr bcr uric urea
+calc ca phos mg na k cl fe tsat %tsat uibc ferr fbs rbs ppbs hba
+hba1 hba1c abg eag homa insfa insulin vitdc vitd vd3 vb12 b12 fol fola amyl lase
+hscrp apoa apob abrat lpa homo esr crp cpk ldh ggtp sgo sgp leuc neut lymph
+mono eos baso igra nrbc rbc wbc plt hgb hct mcv mch mchc rdwsd rdwcv rdw-sd
+rdw-cv sd cv plcr p-lcr pct pdw mpv tsh3 tt3 tt4 ft3 ft4 ut4 t3u egfr
+acr ucr malb pus epi qr scan code model assessment large trait index ratio
+beta alpha trait carrier non endpoint end-point bichromatic monochromatic rate fixed-time two-point microparticle enzyme linked immunometric heterogeneous electro photometric spectrophotometric reflectometry impedance laser optical scatter flowcytometry cyanide-free cyanmethemoglobin oxyhemoglobin calculation formula friedewald martin-hopkins ckd-epi mdrd cockcroft-gault
 """.split())
 
 # Ordinary words that appear in lab test names and labels; on their own they are not lab words.
@@ -33,8 +62,24 @@ report reports method methods measurement by of and with on in at the a an to fo
 reference ref bio range observed result results technology name test-name ultra sensitive high low normal fraction estimated
 please correlate clinical conditions note serum plasma activity antibody antigen screening qualitative quantitative
 md mbbs dnb dcp consultant department dept laboratory lab
+is are as per or not than if be may this that from use
+used using based kindly should result interpretation interpretations remark remarks comment comments parameter parameters
+status pattern patterns suggested suggest suggests recommended follow up repeat non-fasting hours hrs days
+age years adult adults male female children child pregnancy trimester first second third guidelines
+guideline ada icmr ncep atp iii esc kdigo nkf aace ata who optimal borderline
+desirable very good fair poor control controlled uncontrolled deficient insufficient sufficient toxicity insufficiency excess
+reference biological range ranges outside inside within above below increased decreased elevated raised reduced
+summary availability detection percentage inter intra limit limits detectable undetectable linearity derived computed risk
+average moderate mild severe marked slightly significant insignificant clinically clinical correlation correlated interpret interpreted
+further investigation investigations evaluation advised advice consult physician doctor's healthy unhealthy fit unfit category
+categories grade grades level stage stages method's analyte analytes specimen specimens received collected processed
+tested testing reported report released authenticated authorised authorized verified page pages end ** *
+# note notes nil present absent trace positive negative reactive non-reactive increase decrease low
+high higher lower lowest highest less more both either neither all any each other
+others
 """.split())
 
+_CODE = re.compile(r"[A-Z][A-Z0-9%/]{1,4}")  # all capitals, 2-5 characters
 _TOKEN = re.compile(r"[A-Za-z0-9µ³^][A-Za-z0-9µ³^/\-().]*")
 
 
@@ -44,6 +89,7 @@ def is_lab_term(text: str) -> bool:
     if re.search(r"[^\W\d_A-Za-zµ]", text or ""):
         return False  # letters of another script (Tamil, Hindi): names and places, never these English lab words
     words = []
+    codes = 0
     for tok in _TOKEN.findall(text):
         t = tok.casefold().strip("().-")
         if not t:
@@ -55,5 +101,8 @@ def is_lab_term(text: str) -> bool:
         if parts and all(p in LAB_WORDS or p in LAB_FILLER or p.isdigit() for p in parts):
             words.extend(p for p in parts if not p.isdigit())
             continue
+        if _CODE.fullmatch(tok.strip("().-")):
+            codes += 1  # "SCRE", "VITDC": a lab's own short test code, counted only next to a real lab word
+            continue
         return False
-    return bool(words)   # only lab words and everyday report words: nothing here can name a person
+    return bool(words) and (not codes or any(w in LAB_WORDS for w in words))   # only lab words and everyday report words: nothing here can name a person

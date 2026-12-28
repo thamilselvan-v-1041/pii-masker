@@ -125,8 +125,43 @@ def _whole_words(page: fitz.Page, rect: fitz.Rect, words) -> bool:
         lead = len(text) - len(text.lstrip("([{\"'"))
         trail = len(text) - len(text.rstrip(".,;:!?)]}\"'"))
         cw = wr.width / max(len(text), 1)
-        if rect.x0 > wr.x0 + lead * cw + tol or rect.x1 < wr.x1 - trail * cw - tol:
+        if (rect.x0 > wr.x0 + lead * cw + tol or rect.x1 < wr.x1 - trail * cw - tol) and \
+                not _breaks_at_punctuation(page, rect, wr):
             return False
+    return True
+
+
+def _page_chars(page: fitz.Page) -> list:
+    """(box, character) of every character on the page, read once per page."""
+    key = (id(page.parent), page.number)
+    if _CHARS.get("key") != key:
+        out = []
+        for b in page.get_text("rawdict")["blocks"]:
+            for ln in b.get("lines", []):
+                for sp in ln["spans"]:
+                    out.extend((fitz.Rect(ch["bbox"]), ch["c"]) for ch in sp["chars"])
+        _CHARS.update(key=key, chars=out)
+    return _CHARS["chars"]
+
+
+_CHARS: dict = {}
+
+
+def _breaks_at_punctuation(page: fitz.Page, rect: fitz.Rect, wr: fitz.Rect) -> bool:
+    """A hit covering part of a word is still whole when the word breaks there at punctuation:
+    "Ravi" in "Ravi(41Y/M)", "Ravi:-" or "*RAVI"; never "al" in "total"."""
+    chars = [(r, c) for r, c in _page_chars(page)
+             if wr.x0 - 0.5 <= (r.x0 + r.x1) / 2 <= wr.x1 + 0.5 and min(r.y1, wr.y1) - max(r.y0, wr.y0) > 0.3 * wr.height]
+    chars.sort(key=lambda rc: rc[0].x0)
+    inside = [i for i, (r, _) in enumerate(chars) if rect.x0 - 0.5 <= (r.x0 + r.x1) / 2 <= rect.x1 + 0.5]
+    if not inside:
+        return False
+    a, b = inside[0], inside[-1]
+    txt = [c for _, c in chars]
+    if a > 0 and txt[a - 1].isalnum() and txt[a].isalnum():
+        return False
+    if b < len(txt) - 1 and txt[b].isalnum() and txt[b + 1].isalnum():
+        return False
     return True
 
 

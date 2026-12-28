@@ -108,3 +108,28 @@ def test_label_and_value_in_separate_table_cells(vault):
     assert rep["leak_check"]["passed"]
     assert "Arun" not in text and "Lake View" not in text and "Velachery" not in text
     assert "Serum Creatinine" in text and "Patient Name" in text and "Address" in text
+
+
+def test_names_glued_to_punctuation_are_placed_on_the_pdf(vault):
+    import fitz
+    doc = fitz.open()
+    p = doc.new_page()
+    p.insert_text((40, 60), "Patient Name : ARUN PRAKASH(38Y/M)", fontsize=12)
+    p.insert_text((40, 90), "Referred by Dr. Meena Sundar:- SELF", fontsize=9)
+    p.insert_text((40, 120), "HOMA-IR SCRE Creatinine Enzymatic Method TOTAL 0.9", fontsize=9)
+    out, rep = mask_file(doc.tobytes(), "report.pdf", vault, Settings())
+    text = handler_for("x.pdf").all_text(out)
+    assert rep["leak_check"]["passed"] and not rep["warnings"]
+    assert "ARUN" not in text and "Meena" not in text and "(38Y/M)" in text
+    assert "SCRE Creatinine Enzymatic Method" in text
+
+
+@pytest.mark.parametrize("text", ["SCRE Creatinine Enzymatic Method", "Homeostatic Model Assessment for Insulin Resistance",
+                                  "Beta Thalassemia Trait", "RDW SD", "Tests Outside Reference Range"])
+def test_package_report_terms(text):
+    assert is_lab_term(text)
+
+
+@pytest.mark.parametrize("text", ["RAVI KUMAR", "RAVI", "Arun Prakash"])
+def test_capital_names_alone_are_not_codes(text):
+    assert not is_lab_term(text)
