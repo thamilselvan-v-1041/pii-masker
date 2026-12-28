@@ -117,6 +117,7 @@
     const tabEl = $("#pvTabs");
     tabEl.innerHTML = isSheet && tabs.length > 1 ? tabs.map((n, i) => `<button data-tab="${i}">${esc(n)}</button>`).join("") : "";
     const showTab = (i) => {
+      state.tab = i;
       $$("section[data-tab]", body).forEach((s, j) => { s.hidden = j !== i; });
       $$("button", tabEl).forEach((b, j) => b.classList.toggle("on", j === i));
     };
@@ -226,7 +227,7 @@
       try {
         const v = state.base.version;
         const nv = await api(`/api/documents/${v.document_id}/keep-unmasked`, false, { tokens: vals.map((e) => e.token) });
-        if (v.kind === "masked") location.href = `/preview/${nv.id}`; else location.reload();
+        goToVersion(nv);
       } catch (e) { m.remove(); toast(e.message, "bad"); }
     };
   }
@@ -441,7 +442,7 @@
         const v = state.base.version;
         const nv = await api(`/api/documents/${v.document_id}/always-mask`, false, { terms: list.map(({ term, type }) => ({ term, type })) });
         state.toMask = [];
-        if (v.kind === "masked") location.href = `/preview/${nv.id}`; else location.reload();
+        goToVersion(nv);
       } catch (e) { m.parentNode.removeChild(m); toast(e.message, "bad"); }
     };
   }
@@ -508,6 +509,31 @@
     };
     document.addEventListener("mousemove", move); document.addEventListener("mouseup", up);
   });
+
+  // ------------------------------------------------------------------ keep the place after masking again
+  // Mask and Never mask open the new version as a fresh page. The scroll position, view and sheet tab are
+  // kept for that page, so the file reopens where the change was made.
+  const VIEW_KEY = "pv-keep-view";
+  function goToVersion(nv) {
+    const v = state.base.version, b = $("#pvBody");
+    try {
+      sessionStorage.setItem(VIEW_KEY, JSON.stringify({ doc: v.document_id, top: b.scrollTop, left: b.scrollLeft,
+        list: $("#pvList").scrollTop, mode: state.mode, tab: state.tab || 0, t: Date.now() }));
+    } catch (_) { /* the page still opens, at the top */ }
+    if (v.kind === "masked") location.href = `/preview/${nv.id}`; else location.reload();
+  }
+  async function restoreView() {
+    let s = null;
+    try { s = JSON.parse(sessionStorage.getItem(VIEW_KEY) || "null"); sessionStorage.removeItem(VIEW_KEY); } catch (_) { return; }
+    if (!s || s.doc !== state.base.version.document_id || Date.now() - s.t > 5 * 60 * 1000) return;
+    if (s.mode && s.mode !== state.mode && $(`#pvMode button[data-mode="${s.mode}"]:not([disabled])`)) await setMode(s.mode);
+    if (s.tab && state.showTab && $(`#pvTabs button[data-tab="${s.tab}"]`)) state.showTab(s.tab);
+    const b = $("#pvBody");
+    // PDF pages are pictures: wait until they have their height, or the position can't be reached
+    await Promise.all($$("img", b).map((i) => (i.complete ? 0 : new Promise((r) => { i.addEventListener("load", r); i.addEventListener("error", r); }))));
+    b.scrollTop = s.top; b.scrollLeft = s.left;
+    $("#pvList").scrollTop = s.list;
+  }
 
   // ------------------------------------------------------------------ modes
   function counterpart(base) {
@@ -596,6 +622,7 @@
     $("#pvMode").innerHTML = modes.map((m) => `<button data-mode="${m.id}" ${m.ok ? "" : "disabled title='No matching version'"}>${m.label}</button>`).join("");
     $$("#pvMode button").forEach((b) => { b.onclick = () => setMode(b.dataset.mode).catch((e) => toast(e.message, "bad")); });
     await setMode(masked ? "both" : (other ? "both" : "real"));
+    await restoreView();
   }
   main().catch((e) => { $("#pvBody").innerHTML = `<p class="callout bad">${esc(e.message)}</p>`; });
 })();
