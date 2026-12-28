@@ -79,6 +79,10 @@ high higher lower lowest highest less more both either neither all any each othe
 others
 """.split())
 
+# Short codes that are also first names or words ("Ida", "Fc"): lab codes only when written in capitals.
+CAPS_ONLY = set("ida btt rdwi fpg hf ei fc cph cr ur ur/cr bun/cr mi tsat".split())
+LAB_WORDS |= CAPS_ONLY | set("conc conc. concentration jendrassik grof jendrassik-grof doumas compititive competetive compitetive competative".split())
+
 _CODE = re.compile(r"[A-Z][A-Z0-9%/]{1,4}")  # all capitals, 2-5 characters
 _TOKEN = re.compile(r"[A-Za-z0-9µ³^][A-Za-z0-9µ³^/\-().]*")
 
@@ -94,6 +98,8 @@ def is_lab_term(text: str) -> bool:
         t = tok.casefold().strip("().-")
         if not t:
             continue
+        if t in CAPS_ONLY and not tok.strip("().-").isupper():
+            return False  # "Ida" is a name; "IDA" (iron deficiency anaemia) is a lab code
         if t in LAB_WORDS or t in LAB_FILLER:
             words.append(t)
             continue

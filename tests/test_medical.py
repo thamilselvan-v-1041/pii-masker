@@ -133,3 +133,9 @@ def test_package_report_terms(text):
 @pytest.mark.parametrize("text", ["RAVI KUMAR", "RAVI", "Arun Prakash"])
 def test_capital_names_alone_are_not_codes(text):
     assert not is_lab_term(text)
+
+
+@pytest.mark.parametrize("text,lab", [("IDA", True), ("BTT", True), ("RDWI", True), ("HF & EI", True), ("Ida", False),
+                                      ("Ida Thomas", False)])
+def test_short_codes_only_in_capitals(text, lab):
+    assert is_lab_term(text) is lab
