@@ -242,6 +242,7 @@
         <div class="pane-utils">
           ${util("prompt", "Copy AI prompt", m, "Instructions to paste into any AI with the masked file")}
           ${util("preview", "Preview", m)}
+          ${util("fixMask", "Fix masking", m, "Masked something by mistake? Choose values to never mask, then this file is masked again")}
           ${util("download", "Download", m)}
         </div>`);
     }
@@ -390,7 +391,7 @@
       } else if (act === "openApp") {
         await api("POST", `/api/versions/${vid}/open`);
         toast(`Opening ${ver.filename} in ${appFor(ver.filename)}…`, "ok");
-      } else if (act === "preview") window.open(`/preview/${vid}`, "_blank");
+      } else if (act === "preview" || act === "fixMask") window.open(`/preview/${vid}`, "_blank");
       else if (act === "report") showReport(ver);
       else if (act === "prompt") {
         const { prompt } = await api("GET", `/api/prompt?filename=${encodeURIComponent(ver.filename)}`);

@@ -168,11 +168,18 @@
     const head = (g) => { const ks = g.items.map((e) => e.token.toUpperCase()), n = ks.filter((k) => state.picked.has(k)).length;
       return `<label class="pv-group t-${g.type}">` + (canKeep ? `<input type="checkbox" class="pv-check-all" data-type="${g.type}" ${n && n === ks.length ? "checked" : ""} ${n && n < ks.length ? "data-mixed" : ""} title="Choose all ${esc(TYPE_NAMES[g.type] || g.type)} values">` : "")
         + `<span>${esc(TYPE_NAMES[g.type] || g.type)}</span><span class="cnt">${g.items.length}</span></label>`; };
-    $("#pvList").innerHTML = groups.map((g) => head(g) + g.items.map(row).join("")).join("") || `<p class="muted">Nothing masked in this file.</p>`;
-    $$(".pv-check-all[data-mixed]").forEach((c) => { c.indeterminate = true; });
+    const shownKeys = shown.map((e) => e.token.toUpperCase()), nShown = shownKeys.filter((k) => state.picked.has(k)).length;
+    const all = canKeep && shown.length > 1 ? `<label class="pv-all"><input type="checkbox" class="pv-check-shown" ${nShown && nShown === shownKeys.length ? "checked" : ""} ${nShown && nShown < shownKeys.length ? "data-mixed" : ""}>`
+      + `<span>${q ? `Select all ${shown.length} matching “${esc(q)}”` : `Select all ${shown.length}`}</span></label>` : "";
+    $("#pvList").innerHTML = all + (groups.map((g) => head(g) + g.items.map(row).join("")).join("") || `<p class="muted">Nothing masked in this file.</p>`);
+    state.shownKeys = shownKeys;
+    markPicked();
+    $$(".pv-check-all[data-mixed], .pv-check-shown[data-mixed]").forEach((c) => { c.indeterminate = true; });
     state.groupKeys = Object.fromEntries(groups.map((g) => [g.type, g.items.map((e) => e.token.toUpperCase())]));
     $("#pvList").onclick = (ev) => {
       if (ev.target.classList.contains("pv-check")) { const k = ev.target.dataset.k; ev.target.checked ? state.picked.add(k) : state.picked.delete(k); side(); return; }
+      if (ev.target.classList.contains("pv-check-shown")) { const on = ev.target.checked; for (const k of state.shownKeys || []) on ? state.picked.add(k) : state.picked.delete(k); side(); return; }
+      if (ev.target.closest(".pv-all")) return;
       if (ev.target.classList.contains("pv-check-all")) { const on = ev.target.checked; for (const k of state.groupKeys[ev.target.dataset.type] || []) on ? state.picked.add(k) : state.picked.delete(k); side(); return; }
       if (ev.target.closest(".pv-group")) return;
       const it = ev.target.closest(".pv-item"); if (it) jump(it.dataset.k);
@@ -193,21 +200,22 @@
     bar.hidden = !state.canKeep || !n;
     if (bar.hidden) return;
     bar.innerHTML = `<span><b>${n}</b> chosen</span><button class="btn small ghost" data-act="clear">Clear</button>`
-      + `<button class="btn small primary" data-act="keep">Keep unmasked…</button>`;
+      + `<button class="btn small primary" data-act="keep">Never mask (${n})…</button>`;
   }
   $("#pvKeep").onclick = (ev) => {
     const act = ev.target.dataset.act;
     if (act === "clear") { state.picked.clear(); side(); }
-    if (act === "keep") confirmKeep();
+    if (act === "keep") confirmKeep([...state.picked]);
   };
-  function confirmKeep() {
-    const vals = [...state.picked].map((k) => byToken[k]).filter(Boolean);
+  function confirmKeep(keys) {
+    const vals = keys.map((k) => byToken[k]).filter(Boolean);
+    if (!vals.length) return;
     const m = document.createElement("div"); m.className = "modal";
-    m.innerHTML = `<div class="modal-box pv-confirm"><div class="modal-head"><h2>Keep ${vals.length} value${vals.length > 1 ? "s" : ""} unmasked?</h2></div>
+    m.innerHTML = `<div class="modal-box pv-confirm"><div class="modal-head"><h2>Never mask ${vals.length} value${vals.length > 1 ? "s" : ""}?</h2></div>
       <div class="modal-body"><p class="callout warn">These values will appear as <b>real text</b> in the masked file, so the AI <b>will see them</b>.</p>
       <ul class="pv-keep-list">${vals.map((e) => `<li class="t-${e.type}"><span class="val">${esc(e.value)}</span> <span class="muted">${esc(TYPE_NAMES[e.type] || e.type)}</span></li>`).join("")}</ul>
       <p class="muted">They are added to this project's never-mask list (you can remove them there) and this file is masked again as a new version. Other files in the project change the next time they are masked.</p></div>
-      <div class="modal-foot"><button class="btn" data-act="no">Cancel</button><button class="btn primary" data-act="yes">Keep unmasked</button></div></div>`;
+      <div class="modal-foot"><button class="btn" data-act="no">Cancel</button><button class="btn primary" data-act="yes">Never mask</button></div></div>`;
     document.body.appendChild(m);
     m.onclick = async (ev) => {
       const act = ev.target.dataset.act;
@@ -221,6 +229,39 @@
       } catch (e) { m.remove(); toast(e.message, "bad"); }
     };
   }
+
+  // The placeholders chosen to never mask are outlined in the file too.
+  function markPicked() {
+    $$("[data-k]", $("#pvBody")).forEach((m) => m.classList.toggle("picked", state.picked.has(m.dataset.k)));
+  }
+
+  // A small menu at a clicked placeholder: its real value (shown on this computer only), never mask it, or choose it.
+  function closePop() { const p = $("#pvPop"); if (p) p.parentNode.removeChild(p); }
+  function openPop(el, k) {
+    closePop();
+    const e = byToken[k], n = $$(`[data-k="${k}"]`, $("#pvBody")).length, on = state.picked.has(k);
+    const pop = document.createElement("div");
+    pop.id = "pvPop"; pop.className = `pv-pop t-${e.type}`;
+    pop.innerHTML = `<div class="pv-pop-val">${esc(e.value)}</div>
+      <div class="pv-pop-meta">${esc(TYPE_NAMES[e.type] || e.type)} · ${n} place${n > 1 ? "s" : ""} in this file · <code>${esc(e.token)}</code></div>
+      <div class="pv-pop-acts"><button class="btn small primary" data-act="never">Never mask</button>
+        <button class="btn small" data-act="pick">${on ? "Remove from selection" : "Add to selection"}</button></div>
+      <div class="pv-pop-tip">Tip: ⌘/Ctrl-click or Shift-click placeholders to choose several.</div>`;
+    document.body.appendChild(pop);
+    const r = el.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+    const left = Math.max(8, Math.min(r.left + window.scrollX, window.scrollX + document.documentElement.clientWidth - w - 8));
+    const below = r.bottom + h + 8 < window.innerHeight;
+    pop.style.left = `${left}px`;
+    pop.style.top = `${(below ? r.bottom + 6 : r.top - h - 6) + window.scrollY}px`;
+    pop.onclick = (ev) => {
+      const act = ev.target.dataset.act;
+      if (act === "never") { closePop(); confirmKeep([k]); }
+      if (act === "pick") { state.picked.has(k) ? state.picked.delete(k) : state.picked.add(k); closePop(); side(); }
+    };
+  }
+  document.addEventListener("click", (ev) => { if (!ev.target.closest("#pvPop, [data-k]")) closePop(); });
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closePop(); });
+  $("#pvBody").addEventListener("scroll", closePop, true);
 
   function applyHidden() {
     $$("[data-t]", $("#pvBody")).forEach((m) => m.classList.toggle("hide", state.hiddenTypes.has(m.dataset.t)));
@@ -259,10 +300,18 @@
   const jump = (k) => select(k, true);
   // "Masked + real values": clicking a value in the file selects it, here and in the side list.
   $("#pvBody").addEventListener("click", (ev) => {
-    if (document.body.dataset.display !== "both") return;
     const el = ev.target.closest("[data-k]");
-    if (!el) return;
+    if (!el) { closePop(); return; }
     const k = el.dataset.k;
+    if (state.canKeep && byToken[k]) {
+      if (ev.metaKey || ev.ctrlKey || ev.shiftKey) {  // choose several straight from the file
+        ev.preventDefault(); closePop();
+        state.picked.has(k) ? state.picked.delete(k) : state.picked.add(k);
+        side(); return;
+      }
+      openPop(el, k);
+    }
+    if (document.body.dataset.display !== "both") return;
     if (!$(`.pv-item[data-k="${k}"]`) && $("#pvFilter").value) { $("#pvFilter").value = ""; side(); }  // row hidden by the filter
     state.cursor[k] = $$(`[data-k="${k}"]`, $("#pvBody")).indexOf(el);
     select(k, false);
