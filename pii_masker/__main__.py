@@ -50,17 +50,29 @@ def write_port(data_dir: Path, port: int) -> Path:
     return path
 
 
-def free_port(start: int, tries: int = 50) -> int:
-    """The first port from `start` that nothing on 127.0.0.1 is listening on."""
+def _bindable(port: int) -> bool:
     import socket
 
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
+
+
+def free_port(start: int, tries: int = 50, wait: float = 8.0) -> int:
+    """The first port from `start` that nothing on 127.0.0.1 is listening on. The usual port is waited for a few
+    seconds first: after sleep or unlock the server stopping a moment ago may still hold it, and the address in the
+    browser and in Claude should stay the same."""
+    import time
+
+    deadline = time.time() + wait
+    while not _bindable(start) and time.time() < deadline:
+        time.sleep(0.5)
     for port in range(start, start + tries):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            try:
-                s.bind(("127.0.0.1", port))
-                return port
-            except OSError:
-                continue
+        if _bindable(port):
+            return port
     raise SystemExit(f"No free port between {start} and {start + tries - 1}. Stop another program or use --port.")
 
 

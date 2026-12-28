@@ -14,6 +14,7 @@ from .indic import INDIC_RE, header_type, indic_spans
 from .patterns import find_patterns
 from .places import KNOWN_PLACES
 from .public import is_money, is_public, is_role_or_skill
+from .medical import is_lab_term
 
 log = logging.getLogger(__name__)
 
@@ -109,6 +110,36 @@ _LABEL_WORDS = (r"name|full name|customer name|customer|client name|client|vendo
 _LABEL_TYPES = {"ship to": "ADR", "bill to": "ADR", "deliver to": "ADR", "delivery address": "ADR", "shipping to": "ADR",
                 "sold to": "ADR", "consignee": "ADR", "contact": "PER", "party": "ORG", "party name": "ORG"}
 _LABEL_RE = re.compile(rf"(?im)(?<![A-Za-z])({_LABEL_WORDS})\s*[:=]\s*")
+_PIN_END_RE = re.compile(r"(?:^|[-,\s])[1-9][0-9]{2}\s?[0-9]{3}\s*\.?\s*$")
+def _address_next_line(text: str, s: int, e: int) -> tuple[int, int]:
+    """An address goes on to the next line when that line ends with a PIN code ("CONTACT ... - 600042")."""
+    rest = text[e:]
+    m = re.match(r"[ \t,]*\n", rest)
+    if not m:
+        return s, e
+    start = e + m.end()
+    end = text.find("\n", start)
+    end = len(text) if end < 0 else end
+    nxt = text[start:end]
+    if 0 < len(nxt.strip()) <= 100 and ":" not in nxt and _PIN_END_RE.search(nxt):
+        return s, start + len(nxt.rstrip())
+    return s, e
+
+
+_LABEL_ALONE_RE = re.compile(rf"(?i)\s*({_LABEL_WORDS})\s*[:=]?\s*")
+
+
+def standalone_label(text: str) -> str | None:
+    """The entity type a label stands for when the label is a piece of text on its own ("Address", "Patient Name :"),
+    as in PDFs and tables where the value sits in the next column. None for anything else."""
+    m = _LABEL_ALONE_RE.fullmatch(text or "")
+    if not m:
+        return None
+    label = re.sub(r"\s+", " ", m.group(1).casefold())
+    et = _LABEL_TYPES.get(label) or classify_header(label)
+    return et if et in ("PER", "ORG", "ADR", "IDN", "DOB", "ACC") else None
+
+
 _LABEL_STOP = re.compile(r"\n|\s\|\s|;|\t|(?:,\s*|\s{2,})(?=[A-Z][A-Za-z .'/]{1,30}\s*[:=])")
 
 _NAME_RUN = re.compile(
@@ -162,12 +193,12 @@ _LEAD_STOP = {"in", "the", "for", "with", "from", "to", "by", "of", "and", "our"
               "were", "has", "have", "had", "who", "what", "when", "where", "why", "how", "which", "whom", "whose", "if",
               "call", "ask", "email", "mail", "contact", "meet", "tell", "inform", "please", "kindly", "let", "send", "check"}
 _ADDR_RE = re.compile(
-    r"(?<![A-Za-z0-9])((?:H\.?\s?No\.?\s*|House No\.?\s*|No\.?\s*|Door No\.?\s*|Flat No\.?\s*|Plot No\.?\s*|#\s*)?\d+[A-Za-z]?(?:[/\-]\d+[A-Za-z]?)?,?\s+"
-    r"(?:[A-Z0-9][A-Za-z0-9.'\-]*,?\s+){0,5}"
+    r"(?<![A-Za-z0-9])((?:H\.?\s?No\.?\s*|House No\.?\s*|No\.?\s*|Door No\.?\s*|Flat No\.?\s*|Plot No\.?\s*|#\s*)?\d+[A-Za-z]?(?:[/\-]\d+[A-Za-z]?)?(?:,\s*|[ \t]+)"
+    r"(?:[A-Z0-9][A-Za-z0-9.'\-]*(?:,\s*|[ \t]+)){0,5}"
     r"(?:Street|St\.|Road|Rd\.?|Salai|Nagar|Colony|Layout|Avenue|Ave\.?|Lane|Marg|Cross|Main Road|Main|Sector|Block|Phase|"
     r"Apartments?|Apts?\.?|Towers?|Residency|Enclave|Extension|Extn\.?|Puram|Pettai|Palayam|Halli|Pet|Gali|Chowk|Bazaar|Bazar|"
-    r"Path|Circle|Ganj|Gardens?|Park|Vihar|Heights|Mohalla|Peth|Wadi|Galli|Bagh|Kunj|Pally|Para|Zila|Marg|Highway|Bypass|Village|Taluk|Post)"
-    r"(?:[,\s]+[A-Z][A-Za-z.'\-]*){0,4}(?:[,\s\-]+[1-9][0-9]{2}\s?[0-9]{3})?)"
+    r"Path|Circle|Ganj|Gardens?|Park|Vihar|Heights|Mohalla|Peth|Wadi|Galli|Bagh|Kunj|Pally|Para|Zila|Marg|Highway|Bypass|Village|Taluk|Post)(?![A-Za-z])"
+    r"(?:(?:,\s*|[ \t]+)[A-Z][A-Za-z.'\-]*){0,4}(?:(?:,\s*|[ \t\-]+)[1-9][0-9]{2}\s?[0-9]{3})?)"
 )
 
 STOP_ENTITIES = {
@@ -363,6 +394,8 @@ class Detector:
                     continue
                 ve = vs + limit
             cl = _clean_entity(text, vs, ve)
+            if cl and etype == "ADR":
+                cl = _address_next_line(text, *cl)
             if cl and (etype != "PER" or re.match(r"[A-Z(]", text[cl[0]:cl[1]]) or label not in ("to", "from")):
                 out.append(Span(cl[0], cl[1], etype, 0.9, "label"))
         for m in _ORG_RE_RULE.finditer(text):
@@ -438,6 +471,8 @@ class Detector:
                 sp.text = t[sp.start: sp.end]
                 if sp.text.casefold().strip() in self.allow:
                     continue
+                if sp.source in ("ner", "cue", "rule") and sp.etype in ("ORG", "PER", "LOC", "ADR") and is_lab_term(sp.text):
+                    continue  # lab report words: "HDL CHOLESTEROL - DIRECT", "Serum Creatinine", "Sample Collected"
                 if sp.source in ("ner", "cue") and sp.etype in ("ORG", "PER", "LOC") and is_role_or_skill(sp.text):
                     continue  # job titles, degrees, skills: "Senior Financial Analyst", "BBA", "SQL"
                 if sp.source == "ner" and sp.etype == "ORG" and _looks_like_person(sp.text):

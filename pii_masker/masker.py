@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from . import tokens as tk
 from .detect import NUMERIC_PII_TYPES, PLACEHOLDER_VALUES, Detector, Span
 from .detect.engine import STOP_ENTITIES, merge_spans
+from .detect.engine import standalone_label
+from .detect.medical import is_lab_term
 from .detect.names import confirmed_hints, hint_spans, title_name
 from .detect.public import BRANDS, PRODUCTS
 
@@ -187,6 +189,8 @@ class MaskTransformer:
             return None  # the never-mask list applies to typed columns too
         if u.numeric and u.col_type not in NUMERIC_PII_TYPES:
             return None
+        if u.col_type in ("PER", "ORG", "ADR", "LOC") and is_lab_term(val):
+            return None  # "Serum Creatinine" under a column read as names: a lab test, not a person
         if not u.numeric and u.col_type in NUMERIC_PII_TYPES and not re.search(r"[0-9]", val) and u.col_type != "UPI":
             return None  # e.g. "Not provided" in a phone column
         s = raw.index(val) if val else 0
@@ -208,8 +212,9 @@ class MaskTransformer:
                  and not u.numeric]
         for i in prose[:3]:
             r = title_name(units[i].text)
-            if r:
+            if r and not standalone_label(units[i].text) and not is_lab_term(units[i].text):
                 add(i, r[0], r[1], "title")
+        self._label_values(units, pass1)
         # Kept only when the full name is in the document; the pipeline's leak check then uses the same words.
         self.filename_hints = confirmed_hints([u.text for u in units], self.filename_hints)
         if self.filename_hints:
@@ -217,6 +222,48 @@ class MaskTransformer:
                 if u.text and not (u.numeric and not u.col_type):
                     for s, e in hint_spans(u.text, self.filename_hints):
                         add(i, s, e, "file name")
+
+    _PIN_END = re.compile(r"[-,\s][1-9][0-9]{2}\s?[0-9]{3}\s*\.?\s*$")
+
+    def _label_values(self, units: list[Unit], pass1: list[list[Span]]) -> None:
+        """A label on its own ("Address", "Patient Name") with its value in the next piece of text, as PDFs and
+        tables lay them out: the whole value is masked, and for an address also its next line when that line
+        ends with a PIN code ("CONTACT ... - 600042")."""
+        def take(j: int, s: int, e: int, etype: str, source: str) -> None:
+            val = units[j].text[s:e]
+            if not val.strip() or val.strip().casefold() in self.detector.allow or val.strip() in self.vault.tokens:
+                return
+            pass1[j][:] = [sp for sp in pass1[j] if sp.end <= s or sp.start >= e]   # the whole value replaces parts of it
+            pass1[j].append(Span(s, e, etype, 0.9, source, val))
+
+        n = len(units)
+        for i, u in enumerate(units):
+            etype = standalone_label(u.text) if u.text and not u.numeric else None
+            if not etype:
+                continue
+            j = i + 1
+            while j < n and j <= i + 3 and (units[j].text or "").strip() in ("", ":", "-", "=", ":-"):
+                j += 1
+            if j >= n or not units[j].text or standalone_label(units[j].text):
+                continue
+            text = units[j].text
+            s = len(text) - len(text.lstrip(" \t:=-"))
+            e = len(text.rstrip())
+            if e - s < 2 or e - s > 160:
+                continue
+            if etype in ("PER", "ORG"):
+                from .detect.engine import _NAME_RUN
+                nm = _NAME_RUN.match(text, s, e)
+                if not nm or not nm.group(1):
+                    continue
+                s, e = nm.span(1)
+                e = s + len(text[s:e].rstrip(" ,.-"))
+            take(j, s, e, etype, "label")
+            if etype == "ADR" and j + 1 < n:
+                nxt = units[j + 1].text or ""
+                if 0 < len(nxt.strip()) <= 100 and ":" not in nxt and self._PIN_END.search(nxt):
+                    a = len(nxt) - len(nxt.lstrip())
+                    take(j + 1, a, len(nxt.rstrip()), "ADR", "label")
 
     # ---- main api
     def replacements(self, units: list[Unit]) -> list[list[Replacement]]:

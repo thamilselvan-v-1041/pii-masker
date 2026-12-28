@@ -139,6 +139,8 @@ def new_token(prefix: str, exists=lambda t: False, length: int | None = None, li
     if prefix not in TYPES:
         raise ValueError(f"unknown token type {prefix}")
     value = (like or "").strip()
+    if "\n" in value:  # a value over several lines is written on one: as wide as its longest line
+        value = max((ln.strip() for ln in value.splitlines()), key=width)
     tries = 0
     while True:
         tries += 1
