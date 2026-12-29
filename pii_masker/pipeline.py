@@ -35,10 +35,10 @@ def mask_file(data: bytes, filename: str, vault: Vault, settings: Settings, deny
     return res.data, report
 
 
-def unmask_file(data: bytes, filename: str, vault: Vault, settings: Settings) -> tuple[bytes, dict]:
+def unmask_file(data: bytes, filename: str, vault: Vault, settings: Settings, both: bool = False) -> tuple[bytes, dict]:
     t0 = time.time()
     h = handler_for(filename)
-    tr = UnmaskTransformer(vault)
+    tr = UnmaskTransformer(vault, both=both)
     res = h.process(data, tr, settings)
     blob = h.all_text(res.data) if hasattr(h, "all_text") else h.extract_text(res.data)
     leftover = sorted(set(tk.find_all(blob, {t for t in vault.tokens if not tk.is_legacy(t)})))

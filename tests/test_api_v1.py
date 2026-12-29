@@ -454,3 +454,41 @@ def test_review_cancel(env):
     assert c.post(f"/api/documents/{did}/review", headers={"X-PII-Token": app.state.token}, json={"decision": "cancel"}).json()["state"] == "cancelled"
     assert c.post(f"/api/v1/review/{did}/wait", json={"timeout": 1}).json()["status"] == "cancelled"
     assert not any(p.is_file() for p in Path(app.state.workspace["masked"]).rglob("*"))
+
+
+@pytest.mark.parametrize("name", ["visit.txt", "visit.xlsx", "visit.pdf"])
+def test_download_follows_the_preview_tab(env, name):
+    import fitz
+    import openpyxl
+
+    from pii_masker.formats import handler_for
+
+    c, app, tmp, inbox = env
+    src = inbox / name
+    if name.endswith(".txt"):
+        src.write_text("Patient: Meena Iyer\nResult: normal\n")
+    elif name.endswith(".xlsx"):
+        wb = openpyxl.Workbook()
+        wb.active.append(["Patient", "Result"])
+        wb.active.append(["Meena Iyer", "normal"])
+        wb.save(src)
+    else:
+        pdf = fitz.open()
+        pg = pdf.new_page()
+        pg.insert_text((50, 60), "Patient: Meena Iyer")
+        pg.insert_text((50, 90), "Result: normal")
+        src.write_bytes(pdf.tobytes())
+    did = c.post("/api/v1/mask", json={"path": str(src), "project": "Tabs"}).json()["document_id"]
+    store = _store(app)
+    vers = {v["kind"]: v for v in store.document(did)["versions"]}
+    tok = next(e["token"] for e in store.entities(vers["masked"]["project_id"]) if e["value"] == "Meena Iyer")
+    ui = {"X-PII-Token": app.state.token}
+    text = lambda b: handler_for(name).extract_text(b)  # noqa: E731
+    orig = c.get(f"/api/versions/{vers['original']['id']}/download", headers=ui)
+    masked = c.get(f"/api/versions/{vers['masked']['id']}/download", headers=ui)
+    both = c.get(f"/api/versions/{vers['masked']['id']}/download?view=both", headers=ui)
+    assert "Meena Iyer" in text(orig.content) and tok not in text(orig.content)
+    assert "Meena" not in text(masked.content) and tok in text(masked.content)
+    assert f"Meena Iyer [{tok}]" in " ".join(text(both.content).split())
+    assert "_with_real_values" in both.headers["content-disposition"]
+    assert c.get(f"/api/versions/{vers['original']['id']}/download?view=both", headers=ui).status_code >= 400

@@ -340,6 +340,19 @@ class Store:
                 lines.setdefault((b, ln), []).append(w)
         return {"lines": [" ".join(ws) for ws in lines.values()]}
 
+    def view_file(self, vid: str, view: str = "file") -> tuple[dict, str, bytes]:
+        """The file behind a preview tab: the version itself, or ("both") a copy of a masked version with each
+        placeholder written as "real value [placeholder]". Only for the user on this computer, never for AI."""
+        v, data = self.read_version(vid)
+        if view != "both":
+            return v, v["filename"], data
+        if v["kind"] not in ("masked", "ai_result"):
+            raise StoreError("Masked + real values is made from a masked file.")
+        st, _, _ = self._settings(v["project_id"])
+        out, _ = unmask_file(data, v["filename"], self.vault(v["project_id"]), st, both=True)
+        stem, ext = os.path.splitext(v["filename"])
+        return v, f"{stem}_with_real_values{ext}", out
+
     # ------------------------------------------------------------------ documents & versions
     def documents(self, pid: str, deleted: bool = False) -> list[dict]:
         docs = self._q(f"SELECT * FROM documents WHERE project_id=? AND deleted_at IS {'NOT' if deleted else ''} NULL "

@@ -385,8 +385,10 @@ def _near(a: str, b: str) -> bool:
 class UnmaskTransformer:
     mode = "unmask"
 
-    def __init__(self, vault: Vault):
+    def __init__(self, vault: Vault, both: bool = False):
         self.vault = vault
+        # both: write "real value [placeholder]" (the preview's "Masked + real values"), for the user's own copy
+        self.both = both
         self.stats = UnmaskStats()
         self._by_prefix: dict[str, list[str]] = {}
         for t in vault.tokens:
@@ -456,7 +458,7 @@ class UnmaskTransformer:
             self.stats.by_type[entry["t"]] += 1
             if how == "repaired":
                 self.stats.repaired.append({"seen": raw, "token": token})
-            reps.append((s, e, entry["v"]))
+            reps.append((s, e, f"{entry['v']} [{token}]" if self.both else entry["v"]))
         return reps
 
     def replacements(self, units: list[Unit]) -> list[list[Replacement]]:
@@ -467,6 +469,8 @@ class UnmaskTransformer:
 
     def numeric_value_for(self, text: str):
         """If text is exactly one token for a value that was a number, return that number."""
+        if self.both:
+            return None  # "value [placeholder]" stays text
         hits = self.find(text.strip())
         if len(hits) == 1 and hits[0][0] == 0 and hits[0][1] == len(text.strip()) and hits[0][3]:
             e = self.vault.lookup(hits[0][3])

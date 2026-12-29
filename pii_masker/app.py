@@ -317,11 +317,11 @@ def create_app(data_dir: str | Path, port: int = 8765) -> FastAPI:
         return await _run(store.unmask, vid)
 
     @app.get("/api/versions/{vid}/download")
-    def download(vid: str):
-        v, data = store.read_version(vid)
-        store._event(v["project_id"], "downloaded", f"{v['filename']} (v{v['no']}, {v['kind']})")
+    def download(vid: str, view: str = "file"):
+        v, name, data = store.view_file(vid, view)
+        store._event(v["project_id"], "downloaded", f"{name} (v{v['no']}, {v['kind']}{', with real values' if view == 'both' else ''})")
         return Response(data, media_type="application/octet-stream",
-                        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(v['filename'])}"})
+                        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
 
     @app.get("/api/versions/{vid}/preview")
     def preview(vid: str, limit: int = 200_000):
@@ -469,14 +469,14 @@ def create_app(data_dir: str | Path, port: int = 8765) -> FastAPI:
                         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
 
     @app.post("/api/versions/{vid}/open")
-    def open_in_app(vid: str):
+    def open_in_app(vid: str, view: str = "file"):
         """Open a stored file in its app on this computer (Word, Excel, PowerPoint…), so the full layout and design
         show; the web preview is text only. The copy goes to the results folder, which AI sessions never read."""
         from .api_v1 import _slug, _unique, _write_private
 
-        v, data = store.read_version(vid)
+        v, name, data = store.view_file(vid, view)
         out_dir = Path(app.state.workspace["results"]) / _slug(store.project(v["project_id"])["name"])
-        target = out_dir / v["filename"]
+        target = out_dir / name
         if not (target.exists() and target.read_bytes() == data):  # reuse an identical copy; never overwrite another
             target = _unique(target)
             _write_private(target, data)
@@ -488,7 +488,7 @@ def create_app(data_dir: str | Path, port: int = 8765) -> FastAPI:
                 subprocess.Popen(["open" if system == "Darwin" else "xdg-open", str(target)])
         except OSError as e:
             raise StoreError(f"Could not open the file: {e}") from e
-        store._event(v["project_id"], "opened", f"{v['filename']} (v{v['no']}, {v['kind']})")
+        store._event(v["project_id"], "opened", f"{name} (v{v['no']}, {v['kind']}{', with real values' if view == 'both' else ''})")
         return {"ok": True}
 
     @app.post("/api/documents/{did}/edit-in-claude")

@@ -584,6 +584,15 @@
     };
   }
 
+  // The Open and Download buttons say which file they give: the one behind the selected tab.
+  function fileButtons() {
+    const label = { real: "the original file", tok: "the masked file (what the AI sees)", both: "the masked file with real values beside each placeholder" }[state.mode];
+    state.fileLabel = label;
+    $("#pvOpen").title = `Open ${label}`;
+    $("#pvDownload").textContent = { real: "Download original", tok: "Download masked", both: "Download masked + real" }[state.mode] || "Download this file";
+    $("#pvDownload").title = `Download ${label}`;
+  }
+
   // ------------------------------------------------------------------ modes
   function counterpart(base) {
     const v = base.version, sib = base.siblings;
@@ -601,6 +610,10 @@
     if (mode === "real") { if (!realBase) r = await load(other.id); display = "real"; }
     else { if (realBase) r = await load(other.id); display = mode; }
     const here = viewAnchor();  // the place being read, kept in the next view
+    // Open / Download act on the file behind this tab
+    const maskedVid = realBase ? other?.id : base.version.id, realVid = realBase ? base.version.id : other?.id;
+    state.file = mode === "real" ? { vid: realVid, view: "file" } : { vid: maskedVid, view: mode === "both" ? "both" : "file" };
+    fileButtons();
     prepare([...base.entities, ...(r.entities || [])]);
     draw(r, display);
     toAnchor(here);
@@ -695,13 +708,18 @@
     txt: "text editor", text: "text editor", log: "text editor", md: "text editor", markdown: "text editor",
     json: "text editor", xml: "text editor" })[(base.version.filename.split(".").pop() || "").toLowerCase()] || "app";
     $("#pvOpen").textContent = `Open in ${appName}`;
+    const fileUrl = (what) => `/api/versions/${state.file?.vid || VID}/${what}?view=${state.file?.view || "file"}`;
     $("#pvOpen").onclick = async () => {
-      try { await api(`/api/versions/${VID}/open`, false, {}); toast(`Opening in ${appName}…`, "ok"); }
+      try { await api(fileUrl("open"), false, {}); toast(`Opening ${state.fileLabel || "this file"} in ${appName}…`, "ok"); }
       catch (e) { toast(e.message, "bad"); }
     };
     $("#pvDownload").onclick = async () => {
-      const res = await api(`/api/versions/${VID}/download`, true);
-      const a = document.createElement("a"); a.href = URL.createObjectURL(await res.blob()); a.download = base.version.filename; a.click();
+      try {
+        const res = await api(fileUrl("download"), true);
+        const cd = res.headers.get("Content-Disposition") || "", m = cd.match(/filename\*=UTF-8''([^;]+)/);
+        const a = document.createElement("a"); a.href = URL.createObjectURL(await res.blob());
+        a.download = m ? decodeURIComponent(m[1]) : base.version.filename; a.click();
+      } catch (e) { toast(e.message, "bad"); }
     };
     const other = counterpart(base);
     const masked = !base.real_values;
