@@ -44,11 +44,17 @@ def absolute(p: str, cwd: str) -> str:
 def mask(path: str, ev: dict) -> dict:
     """Mask through the server. Returns the API answer or denies (fail closed)."""
     try:
-        res = pc.call("POST", "/mask", {"path": path}, tool=ev.get("tool_name", ""), session=ev.get("session_id", ""))
+        res = pc.call("POST", "/mask", {"path": path, "review": pc.review_enabled()}, tool=ev.get("tool_name", ""),
+                      session=ev.get("session_id", ""))
     except pc.ServerError as e:
         deny(f"this file must be masked before you can read it, and masking failed: {e}", ev, path)
     if res.get("status") == "already_masked":
         return {"read": res["masked_path"]}
+    waiting = [i for i in res.get("items", []) if i.get("status") == "awaiting_review"]
+    if waiting:  # the user checks the masking first; Claude reads the masked copy wait_for_review returns
+        listing = "\n".join(f"- document_id {i['document_id']}: review_url {i['review_url']}" for i in waiting)
+        deny(f"this file was masked and is waiting for the user's review.\n{listing}\n{pc.REVIEW_HOW} "
+             "Then read the text_path (or masked_path) that wait_for_review returns.", ev, path)
     ok = [i for i in res.get("items", []) if i.get("status") == "masked"]
     if len(res.get("items", [])) == 1 and ok:
         it = ok[0]

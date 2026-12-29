@@ -553,6 +553,37 @@
     $("#pvList").scrollTop = s.list;
   }
 
+  // ------------------------------------------------------------------ Claude is waiting for the user's OK
+  // When Claude masks a file with review on, it gets the masked copy only after the user confirms it here.
+  // The user can mask or unmask anything first (each change makes a new version; the bar stays).
+  function reviewBar() {
+    const bar = $("#pvReview"), base = state.base;
+    bar.hidden = !base.review;
+    if (!base.review) return;
+    const masked = base.siblings.filter((s) => s.kind === "masked");
+    const target = base.version.kind === "masked" ? base.version.id : masked.length ? masked[masked.length - 1].id : null;
+    const latest = masked.length && masked[masked.length - 1].id === target;
+    bar.innerHTML = `<div class="pv-review-text"><b>Claude is waiting for your OK.</b> Check the masked file: drag or draw a box to mask
+      something, or click a placeholder to never mask it. Claude gets the masked file only after you confirm.
+      ${latest ? "" : `<span class="warn">You are on an older version; confirming sends this one.</span>`}</div>
+      <button class="btn small" data-act="cancel">Cancel</button>
+      <button class="btn small primary" data-act="confirm" ${target ? "" : "disabled"}>Confirm, send masked file to Claude</button>`;
+    bar.onclick = async (ev) => {
+      const act = ev.target.dataset.act;
+      if (!act) return;
+      if (act === "cancel" && !confirm("Cancel? Claude will not get this file.")) return;
+      $$("button", bar).forEach((b) => { b.disabled = true; });
+      try {
+        await api(`/api/documents/${base.version.document_id}/review`, false, { decision: act, version_id: target });
+        base.review = false;
+        bar.className = `pv-review done ${act}`;
+        bar.innerHTML = act === "confirm"
+          ? `<div class="pv-review-text"><b>Confirmed.</b> Claude now has the masked file (v${base.siblings.find((s) => s.id === target)?.no ?? ""}) and continues. You can close this tab.</div>`
+          : `<div class="pv-review-text"><b>Cancelled.</b> Claude did not get this file.</div>`;
+      } catch (e) { toast(e.message, "bad"); $$("button", bar).forEach((b) => { b.disabled = false; }); }
+    };
+  }
+
   // ------------------------------------------------------------------ modes
   function counterpart(base) {
     const v = base.version, sib = base.siblings;
@@ -669,6 +700,7 @@
     $$("#pvMode button").forEach((b) => { b.onclick = () => setMode(b.dataset.mode).catch((e) => toast(e.message, "bad")); });
     await setMode(masked ? "both" : (other ? "both" : "real"));
     await restoreView();
+    reviewBar();
   }
   main().catch((e) => { $("#pvBody").innerHTML = `<p class="callout bad">${esc(e.message)}</p>`; });
 })();

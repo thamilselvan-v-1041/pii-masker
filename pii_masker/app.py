@@ -62,6 +62,11 @@ class DictIn(BaseModel):
     allow: list[str] = []
 
 
+class ReviewIn(BaseModel):
+    decision: str
+    version_id: str | None = None
+
+
 class ShareIn(BaseModel):
     version_ids: list[str]
 
@@ -114,6 +119,7 @@ def create_app(data_dir: str | Path, port: int = 8765) -> FastAPI:
 
     from .api_v1 import register as register_api_v1
 
+    app.state.reviews = {}  # document id -> masked file held back until the user confirms it (Claude review flow)
     register_api_v1(app, store, store.dir, _run)
 
     @app.exception_handler(StoreError)
@@ -337,6 +343,35 @@ def create_app(data_dir: str | Path, port: int = 8765) -> FastAPI:
         html = (WEB / "preview.html").read_text(encoding="utf-8")
         return html.replace("__APP_TOKEN__", token).replace("__VERSION__", __version__).replace("__VID__", vid if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", vid) else "")
 
+    @app.get("/review/{did}")
+    def review_page(did: str):
+        """Opens the latest masked version of a document held for review (the preview shows the review bar)."""
+        from fastapi.responses import RedirectResponse
+
+        masked = [v for v in store.document(did)["versions"] if v["kind"] == "masked"]
+        if not masked:
+            raise StoreError("This document has no masked version.")
+        return RedirectResponse(f"/preview/{masked[-1]['id']}", status_code=303)
+
+    @app.post("/api/documents/{did}/review")
+    def decide_review(did: str, body: ReviewIn):
+        """The user's answer on the review bar: confirm a masked version (Claude gets that one), or cancel."""
+        r = app.state.reviews.get(did)
+        if not r or r["state"] != "pending":
+            raise StoreError("Claude is not waiting for this file any more.")
+        if body.decision == "confirm":
+            v = store.version(body.version_id or "")
+            if v["document_id"] != did or v["kind"] != "masked":
+                raise StoreError("Confirm a masked version of this file.")
+            if not (v["report"] or {}).get("leak_check", {}).get("passed"):
+                raise StoreError("This version failed its leak check; it can't be sent to Claude.")
+            r.update(state="confirmed", version_id=v["id"])
+        elif body.decision == "cancel":
+            r["state"] = "cancelled"
+        else:
+            raise StoreError("Unknown decision.")
+        return {"state": r["state"]}
+
     @app.get("/api/versions/{vid}/render")
     async def render_version(vid: str):
         from .render import entities_in, flatten, render
@@ -353,7 +388,8 @@ def create_app(data_dir: str | Path, port: int = 8765) -> FastAPI:
                     for x in doc["versions"]]
         return {**r, "version": {k: v[k] for k in ("id", "no", "kind", "filename", "parent_id", "project_id", "document_id")},
                 "kind_label": KINDS.get(v["kind"], v["kind"]), "real_values": real, "document": doc["name"], "siblings": siblings,
-                "entities": entities_in(flatten(r), ents), "report": v["report"]}
+                "entities": entities_in(flatten(r), ents), "report": v["report"],
+                "review": (app.state.reviews.get(v["document_id"]) or {}).get("state") == "pending"}
 
     @app.delete("/api/documents/{did}")
     def delete_document(did: str, permanent: bool = False):

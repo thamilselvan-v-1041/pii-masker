@@ -20,6 +20,7 @@ import re
 import secrets
 from pathlib import Path
 
+import asyncio
 import json
 import time
 
@@ -143,6 +144,12 @@ class MaskIn(BaseModel):
     path: str
     project: str | None = None
     text_view: bool = True
+    # The user checks the masked file in the app first; nothing is written for Claude until they confirm.
+    review: bool = False
+
+
+class WaitIn(BaseModel):
+    timeout: float = 50
 
 
 class UnmaskIn(BaseModel):
@@ -225,11 +232,22 @@ def register(app: FastAPI, store: Store, data_dir: Path, run) -> None:
     def ext_ok(p: Path) -> bool:
         return p.suffix.lower() in SUPPORTED or p.suffix.lower() == ".zip"
 
-    def mask_one(pid: str, proj_slug: str, name: str, data: bytes, text_view: bool) -> dict:
+    def mask_one(pid: str, proj_slug: str, name: str, data: bytes, text_view: bool, review_base: str | None = None) -> dict:
         # Every request is a new document with its own ID, even for a file masked before: results never get filed
         # under an earlier (or trashed) document. The project's vault still gives the same value the same placeholder.
         doc = store.add_original(pid, name, data)
         m = [v for v in doc["versions"] if v["kind"] == "masked"][-1]
+        rep = _safe_mask_report(m["report"])
+        base = {"name": m["filename"], "document_id": m["document_id"], "version_id": m["id"], "report": rep}
+        if review_base is not None:
+            # held back: the user checks (and fixes) the masking in the app; Claude gets the file only after they confirm
+            app.state.reviews[m["document_id"]] = {"pid": pid, "slug": proj_slug, "name": name, "text_view": text_view,
+                                                   "state": "pending", "version_id": None, "created": time.time()}
+            return {**base, "status": "awaiting_review", "review_url": f"{review_base}review/{m['document_id']}"}
+        return deliver(pid, proj_slug, name, m, text_view)
+
+    def deliver(pid: str, proj_slug: str, name: str, m: dict, text_view: bool) -> dict:
+        """Write a masked version where Claude can read it (fails closed if its leak check did not pass)."""
         rep = _safe_mask_report(m["report"])
         base = {"name": m["filename"], "document_id": m["document_id"], "version_id": m["id"], "report": rep}
         if not rep["leak_check_passed"]:
@@ -308,11 +326,14 @@ def register(app: FastAPI, store: Store, data_dir: Path, run) -> None:
         items = [{"name": await run(safe_name, f["name"]), "status": "failed", "error": f["error"]} for f in failed]
         for f in files:
             try:
-                items.append(await run(mask_one, proj["id"], slug, f["name"], f["data"], body.text_view))
+                items.append(await run(mask_one, proj["id"], slug, f["name"], f["data"], body.text_view,
+                                       str(request.base_url) if body.review else None))
             except (StoreError, ValueError) as e:
                 items.append({"name": await run(safe_name, f["name"]), "status": "failed", "error": str(e)})
-        ok = [i for i in items if i["status"] == "masked"]
+        ok = [i for i in items if i["status"] in ("masked", "awaiting_review")]
         status = "masked" if ok and len(ok) == len(items) else "partial" if ok else "failed"
+        if body.review and status == "masked":
+            status = "awaiting_review"
         for it in items:
             if it["status"] == "failed" and status != "failed":
                 log(request, "mask", f"{p} :: {it['name']}", "failed", t0, proj["id"], detail={"error": it.get("error")})
@@ -324,10 +345,40 @@ def register(app: FastAPI, store: Store, data_dir: Path, run) -> None:
                      "text_view": bool(it.get("text_path"))})
         resp = {"status": status, "project": {"id": proj["id"], "name": proj["name"]}, "items": items}
         if len(items) == 1 and ok:  # convenience for the common single-file case
-            resp.update({k: ok[0][k] for k in ("masked_path", "text_path", "document_id", "version_id", "report", "placeholders")})
+            resp.update({k: ok[0][k] for k in ("masked_path", "text_path", "document_id", "version_id", "report", "placeholders",
+                                                "review_url") if k in ok[0]})
+        if status == "awaiting_review":
+            resp["next"] = ("The masked file is waiting for the user's review. Open review_url in the built-in browser for the "
+                            "user (do not screenshot or read that page: it shows real values), then call wait_for_review with "
+                            "each document_id. You get the masked file only after the user confirms.")
         if status == "failed":
             raise HTTPException(422, {"message": "Nothing could be masked; nothing was written.", **resp})
         return resp
+
+    @app.post(PREFIX + "/review/{did}/wait")
+    async def wait_for_review(did: str, body: WaitIn, request: Request):
+        """Waits (up to `timeout` seconds) for the user to confirm or cancel the review of a masked document.
+        Confirmed: the version the user confirmed is written to the masked workspace and returned like /mask."""
+        t0 = time.perf_counter()
+        r = app.state.reviews.get(did)
+        if not r:
+            raise HTTPException(404, "No review is waiting for this document.")
+        end = time.monotonic() + max(1.0, min(body.timeout, 120.0))
+        while r["state"] == "pending" and time.monotonic() < end:
+            await asyncio.sleep(0.4)
+        if r["state"] == "pending":
+            return {"status": "awaiting_review", "document_id": did, "review_url": f"{request.base_url}review/{did}",
+                    "next": "Still waiting for the user. Call wait_for_review again; do not read or open the review page."}
+        app.state.reviews.pop(did, None)
+        if r["state"] == "cancelled":
+            log(request, "review", did, "cancelled", t0, r["pid"], did)
+            return {"status": "cancelled", "document_id": did,
+                    "next": "The user cancelled. Do not work on this file; ask the user what they want to do."}
+        m = store.version(r["version_id"])
+        out = await run(deliver, r["pid"], r["slug"], r["name"], m, r["text_view"])
+        log(request, "review", did, "confirmed", t0, r["pid"], did, None, m["id"],
+            {"values_masked": out["report"]["values_masked"]})
+        return {**out, "status": "masked" if out["status"] == "masked" else out["status"], "reviewed": True}
 
     @app.post(PREFIX + "/unmask")
     async def unmask(body: UnmaskIn, request: Request):

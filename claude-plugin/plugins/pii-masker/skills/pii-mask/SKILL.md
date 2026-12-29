@@ -10,7 +10,10 @@ The PII Masker app on this computer replaces personal data with placeholders: a 
 ## Steps
 
 1. **Check the app**: call `pii_status`. If it is not running, tell the user to start PII Masker (`python3 -m pii_masker`) and stop.
-2. **Get a masked copy**: read the file with the Read tool (the plugin swaps in the masked copy automatically), or call `mask_file` with its absolute path and read the `text_path` (Office/PDF) or `masked_path` it returns. A ZIP gives one item per file.
+2. **Get a masked copy**: call `mask_file` with the file's absolute path (or read it with the Read tool; the plugin masks it). A ZIP gives one item per file.
+   - **Review (on by default)**: `mask_file` returns `status: "awaiting_review"` with a `review_url` and `document_id`, and no file yet. Open `review_url` in the built-in browser (Browser pane: `preview_start` or `navigate` with that URL) so the user sees it, and tell them: "Check the masked file in the Browser pane: drag over text or draw a box to mask more, click a placeholder to never mask it, then press Confirm." Then call `wait_for_review` with the `document_id` (call it again while it returns `awaiting_review`). Do nothing else with the file until it returns `status: "masked"`; if it returns `cancelled`, stop and ask the user.
+   - **Never look at the review page**: no screenshots, `read_page`, `get_page_text`, `find` or JavaScript on that tab, and never press Confirm or Cancel yourself. It shows the user's real values, and only the user decides.
+   - Then read the `text_path` (Office/PDF) or `masked_path` that `wait_for_review` (or `mask_file`, when review is off) returns.
 3. **Do the work on placeholders**:
    - Treat each placeholder as an opaque name. The same placeholder always means the same real value, so you can count, group, join and compare them.
    - Copy placeholders exactly: same letters, same upper/lower case, same digits, no extra spaces, never split over lines. Never invent new ones and never guess what they stand for. Don't re-case them, even in headings written in capitals.

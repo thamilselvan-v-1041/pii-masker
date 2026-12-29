@@ -46,6 +46,20 @@ def enabled() -> bool:
         return False
 
 
+def review_enabled() -> bool:
+    """The user checks every masked file in the app before Claude gets it. On unless the switch file says "review": false."""
+    try:
+        return json.loads(SWITCH.read_text()).get("review", True) is not False
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
+REVIEW_HOW = ("Open review_url in the built-in browser (the Browser pane: preview_start or navigate with that url) so the user can "
+              "check the masking. Do not take screenshots of that tab or read its text (read_page, get_page_text, find, javascript): "
+              "it shows the user's real values. Tell the user to check the masked file there and press Confirm, then call the "
+              "wait_for_review tool with the document_id and wait. Work on the file only after it returns status 'masked'.")
+
+
 def policy() -> dict:
     p = dict(DEFAULT_POLICY)
     p.update(connection().get("policy") or {})

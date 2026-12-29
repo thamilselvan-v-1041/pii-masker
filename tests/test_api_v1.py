@@ -416,3 +416,41 @@ def test_text_in_box_reads_the_original_pdf(env):
     nv = store.always_mask(did, [{"term": "Lotus Clinic", "type": "ORG"}])
     masked = fitz.open(stream=store.read_version(nv["id"])[1], filetype="pdf")[0].get_text()
     assert "Lotus" not in masked and "Haemoglobin 13.5" in masked
+
+
+def test_review_holds_the_masked_file_until_the_user_confirms(env):
+    c, app, tmp, inbox = env
+    src = inbox / "visit.txt"
+    src.write_text("Visit notes\nPatient: Meena Iyer\nWard: Lotus Block\nResult: normal\n")
+    r = c.post("/api/v1/mask", json={"path": str(src), "project": "Review test", "review": True}).json()
+    assert r["status"] == "awaiting_review" and "masked_path" not in r and "text_path" not in r
+    did, url = r["document_id"], r["review_url"]
+    assert url.endswith(f"/review/{did}")
+    masked_root = Path(app.state.workspace["masked"])
+    assert not any(p.is_file() for p in masked_root.rglob("*"))          # nothing Claude could read yet
+    w = c.post(f"/api/v1/review/{did}/wait", json={"timeout": 1}).json()
+    assert w["status"] == "awaiting_review"
+    ui = {"X-PII-Token": app.state.token}
+    page = c.get(f"/review/{did}", follow_redirects=False)
+    assert page.status_code == 303 and "/preview/" in page.headers["location"]
+    vid = page.headers["location"].rsplit("/", 1)[1]
+    assert c.get(f"/api/versions/{vid}/render", headers=ui).json()["review"] is True
+    # the user masks something more from the preview, then confirms the new version
+    nv = c.post(f"/api/documents/{did}/always-mask", headers=ui, json={"terms": [{"term": "Lotus Block", "type": "ORG"}]}).json()
+    assert c.post(f"/api/documents/{did}/review", json={"decision": "confirm", "version_id": nv["id"]}).status_code == 401  # API key can't confirm
+    assert c.post(f"/api/documents/{did}/review", headers=ui, json={"decision": "confirm", "version_id": nv["id"]}).json() == {"state": "confirmed"}
+    w = c.post(f"/api/v1/review/{did}/wait", json={"timeout": 5}).json()
+    assert w["status"] == "masked" and w["reviewed"] and w["version_id"] == nv["id"]
+    text = Path(w["masked_path"]).read_text()
+    assert "Lotus Block" not in text and "Meena" not in text and "Result: normal" in text
+    assert c.post(f"/api/v1/review/{did}/wait", json={"timeout": 1}).status_code == 404  # answered once
+
+
+def test_review_cancel(env):
+    c, app, tmp, inbox = env
+    src = inbox / "n.txt"
+    src.write_text("Patient: Meena Iyer\n")
+    did = c.post("/api/v1/mask", json={"path": str(src), "review": True}).json()["document_id"]
+    assert c.post(f"/api/documents/{did}/review", headers={"X-PII-Token": app.state.token}, json={"decision": "cancel"}).json()["state"] == "cancelled"
+    assert c.post(f"/api/v1/review/{did}/wait", json={"timeout": 1}).json()["status"] == "cancelled"
+    assert not any(p.is_file() for p in Path(app.state.workspace["masked"]).rglob("*"))
