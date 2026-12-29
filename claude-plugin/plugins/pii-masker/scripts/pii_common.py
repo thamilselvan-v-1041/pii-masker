@@ -55,7 +55,7 @@ def review_enabled() -> bool:
 
 
 REVIEW_HOW = ("Open review_url in the built-in browser (the Browser pane: preview_start or navigate with that url) so the user can "
-              "check the masking. Do not take screenshots of that tab or read its text (read_page, get_page_text, find, javascript): "
+              "check the masking. After opening it, never take screenshots of that tab, read its text or click or type in it (read_page, get_page_text, find, javascript, computer): "
               "it shows the user's real values. Tell the user to check the masked file there and press Confirm, then call the "
               "wait_for_review tool with the document_id and wait. Work on the file only after it returns status 'masked'.")
 

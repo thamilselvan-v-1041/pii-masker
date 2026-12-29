@@ -665,8 +665,25 @@
     document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && !pop.hidden) { show(false); ev.stopImmediatePropagation(); } }, true);
   }
 
+  // Claude opens the review page in its own browser pane, and opening a page there gives Claude an outline of what is
+  // on screen. So the review page starts with no file content: real values load only after the user clicks.
+  function reviewGate() {
+    if (new URLSearchParams(location.search).get("review") !== "1") return Promise.resolve();
+    $("#pvBody").innerHTML = `<div class="pv-gate"><h2>Check the masked file before Claude gets it</h2>
+      <p>Claude is waiting for your OK. The file, with your real values, is shown only after you click: Claude's browser tools
+      can't see anything on this page before that.</p><button class="btn primary" id="pvGateGo">Show the file</button></div>`;
+    return new Promise((ok) => {
+      $("#pvGateGo").onclick = () => {
+        history.replaceState(null, "", location.pathname);
+        $("#pvBody").innerHTML = `<div class="pv-loading"><div class="spinner"></div> Rendering the full file…</div>`;
+        ok();
+      };
+    });
+  }
+
   async function main() {
     if (!VID) { $("#pvBody").innerHTML = `<p>Unknown file.</p>`; return; }
+    await reviewGate();
     const base = (state.base = await load(VID));
     $("#pvName").textContent = base.version.filename;
     $("#pvKind").textContent = base.kind_label;

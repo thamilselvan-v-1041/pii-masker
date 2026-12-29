@@ -432,8 +432,8 @@ def test_review_holds_the_masked_file_until_the_user_confirms(env):
     assert w["status"] == "awaiting_review"
     ui = {"X-PII-Token": app.state.token}
     page = c.get(f"/review/{did}", follow_redirects=False)
-    assert page.status_code == 303 and "/preview/" in page.headers["location"]
-    vid = page.headers["location"].rsplit("/", 1)[1]
+    assert page.status_code == 303 and "/preview/" in page.headers["location"] and page.headers["location"].endswith("?review=1")
+    vid = page.headers["location"].split("?")[0].rsplit("/", 1)[1]
     assert c.get(f"/api/versions/{vid}/render", headers=ui).json()["review"] is True
     # the user masks something more from the preview, then confirms the new version
     nv = c.post(f"/api/documents/{did}/always-mask", headers=ui, json={"terms": [{"term": "Lotus Block", "type": "ORG"}]}).json()

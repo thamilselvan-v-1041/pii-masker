@@ -205,3 +205,7 @@ mark.pii.picked { outline: 2px dashed #3a63d8; outline-offset: 1px; }
 .pv-review-text .warn { display: block; color: #a05a00; font-weight: 600; }
 .pv-review.done.confirm { background: #e9f7ee; border-color: #a9dbb9; }
 .pv-review.done.cancel { background: #f3f4f6; border-color: var(--line); }
+
+.pv-gate { max-width: 520px; margin: 60px auto; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 24px 26px; text-align: center; }
+.pv-gate h2 { margin: 0 0 10px; font-size: 18px; }
+.pv-gate p { color: var(--muted); line-height: 1.5; margin: 0 0 18px; }

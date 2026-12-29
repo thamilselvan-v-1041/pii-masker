@@ -351,7 +351,7 @@ def create_app(data_dir: str | Path, port: int = 8765) -> FastAPI:
         masked = [v for v in store.document(did)["versions"] if v["kind"] == "masked"]
         if not masked:
             raise StoreError("This document has no masked version.")
-        return RedirectResponse(f"/preview/{masked[-1]['id']}", status_code=303)
+        return RedirectResponse(f"/preview/{masked[-1]['id']}?review=1", status_code=303)
 
     @app.post("/api/documents/{did}/review")
     def decide_review(did: str, body: ReviewIn):
